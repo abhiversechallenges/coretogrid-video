@@ -1,1111 +1,1127 @@
-- name: Set up Python 3.11
-    uses: actions/setup-python@v5
-    with:
-      python-version: '3.11'
+name: Auto Video Documentary Pipeline
 
-  - name: Install FFmpeg, Python dependencies, and Playwright Chromium
-    run: |
-      sudo apt-get update
-      sudo apt-get install -y ffmpeg
-      python -m pip install --upgrade pip
-      pip install pypdf playwright
-      playwright install chromium
-      playwright install-deps chromium
+on:
+  push:
+    paths:
+      - 'input/**'
+  workflow_dispatch:
 
-  - name: Run documentary video production pipeline
-    run: |
-      python - << 'EOF'
-      import os
-      import re
-      import shutil
-      import subprocess
-      import sys
-      import time
-      import traceback
-      from pathlib import Path
+jobs:
+  build-master-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      from pypdf import PdfReader
-      from playwright.sync_api import (
-          Error as PlaywrightError,
-          TimeoutError as PlaywrightTimeoutError,
-          sync_playwright,
-      )
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
-      sys.stdout.reconfigure(line_buffering=True)
-      sys.stderr.reconfigure(line_buffering=True)
+      - name: Install FFmpeg, Python dependencies, and Playwright Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install pypdf playwright
+          playwright install chromium
+          playwright install-deps chromium
 
-      INPUT_DIR = Path("input")
-      OUTPUT_DIR = Path("output")
-      IMAGES_DIR = OUTPUT_DIR / "images"
-      CLIPS_DIR = OUTPUT_DIR / "clips"
-      NORMALIZED_DIR = OUTPUT_DIR / "normalized"
-      TMP_DIR = OUTPUT_DIR / "_tmp"
-      MASTER_VIDEO = OUTPUT_DIR / "CoreToGrid_Master_16x9.mp4"
+      - name: Run documentary video production pipeline
+        run: |
+          python - << 'EOF'
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import time
+          import traceback
+          from pathlib import Path
 
-      STYLE_PREFIX = (
-          "2D flat vector editorial documentary illustration, clean sharp linework, "
-          "subtle archival paper grain, deep midnight navy background (#08101E), "
-          "electric cyan (#00E5FF) accents for cooling and data, "
-          "warm amber (#FF8A00) and alert red (#FF3B30) accents for power and heat, "
-          "16:9 widescreen: "
-      )
-      STYLE_SUFFIX = (
-          ", 16:9 widescreen aspect ratio, flat 2D vector shapes, sharp silhouettes, "
-          "moody flat lighting, no 3D render, no photorealistic skin, "
-          "no text, no letters, no watermark."
-      )
-
-      IMAGE_GEN_URL = "https://vheer.com/ai-text-to-image"
-      IMAGE_GEN_FALLBACK_URL = "https://vheer.com/app/text-to-image"
-      VIDEO_GEN_URL = "https://vheer.com/ai-image-to-video"
-      VIDEO_GEN_FALLBACK_URL = "https://vheer.com/app/image-to-video"
-
-      IMAGE_DOWNLOAD_TIMEOUT_MS = 150000
-      VIDEO_DOWNLOAD_TIMEOUT_MS = 240000
-      MAX_RETRIES = 2
-
-      DOWNLOAD_SELECTOR = (
-          'button:has-text("Download"), '
-          'a:has-text("Download"), '
-          'button[aria-label*="Download" i], '
-          'a[aria-label*="Download" i], '
-          'button[title*="Download" i], '
-          'a[title*="Download" i], '
-          'a[download]'
-      )
-
-
-      def log(msg: str) -> None:
-          print(f"[pipeline] {msg}", flush=True)
-
-
-      def run_cmd(cmd: list[str], capture: bool = False) -> subprocess.CompletedProcess:
-          log(f"Running command: {' '.join(cmd)}")
-          res = subprocess.run(
-              cmd,
-              capture_output=capture,
-              text=True,
-              check=False,
+          from pypdf import PdfReader
+          from playwright.sync_api import (
+              Error as PlaywrightError,
+              TimeoutError as PlaywrightTimeoutError,
+              sync_playwright,
           )
-          if res.returncode != 0:
-              stderr = (res.stderr or "").strip()
-              stdout = (res.stdout or "").strip()
-              raise RuntimeError(
-                  f"Command failed (exit {res.returncode}): {' '.join(cmd)}\n"
-                  f"stdout: {stdout}\nstderr: {stderr}"
+
+          sys.stdout.reconfigure(line_buffering=True)
+          sys.stderr.reconfigure(line_buffering=True)
+
+          INPUT_DIR = Path("input")
+          OUTPUT_DIR = Path("output")
+          IMAGES_DIR = OUTPUT_DIR / "images"
+          CLIPS_DIR = OUTPUT_DIR / "clips"
+          NORMALIZED_DIR = OUTPUT_DIR / "normalized"
+          TMP_DIR = OUTPUT_DIR / "_tmp"
+          MASTER_VIDEO = OUTPUT_DIR / "CoreToGrid_Master_16x9.mp4"
+
+          STYLE_PREFIX = (
+              "2D flat vector editorial documentary illustration, clean sharp linework, "
+              "subtle archival paper grain, deep midnight navy background (#08101E), "
+              "electric cyan (#00E5FF) accents for cooling and data, "
+              "warm amber (#FF8A00) and alert red (#FF3B30) accents for power and heat, "
+              "16:9 widescreen: "
+          )
+          STYLE_SUFFIX = (
+              ", 16:9 widescreen aspect ratio, flat 2D vector shapes, sharp silhouettes, "
+              "moody flat lighting, no 3D render, no photorealistic skin, "
+              "no text, no letters, no watermark."
+          )
+
+          IMAGE_GEN_URL = "https://vheer.com/ai-text-to-image"
+          IMAGE_GEN_FALLBACK_URL = "https://vheer.com/app/text-to-image"
+          VIDEO_GEN_URL = "https://vheer.com/ai-image-to-video"
+          VIDEO_GEN_FALLBACK_URL = "https://vheer.com/app/image-to-video"
+
+          IMAGE_DOWNLOAD_TIMEOUT_MS = 150000
+          VIDEO_DOWNLOAD_TIMEOUT_MS = 240000
+          MAX_RETRIES = 2
+
+          DOWNLOAD_SELECTOR = (
+              'button:has-text("Download"), '
+              'a:has-text("Download"), '
+              'button[aria-label*="Download" i], '
+              'a[aria-label*="Download" i], '
+              'button[title*="Download" i], '
+              'a[title*="Download" i], '
+              'a[download]'
+          )
+
+
+          def log(msg: str) -> None:
+              print(f"[pipeline] {msg}", flush=True)
+
+
+          def run_cmd(cmd: list[str], capture: bool = False) -> subprocess.CompletedProcess:
+              log(f"Running command: {' '.join(cmd)}")
+              res = subprocess.run(
+                  cmd,
+                  capture_output=capture,
+                  text=True,
+                  check=False,
               )
-          return res
-
-
-      def discover_inputs() -> tuple[Path, Path | None]:
-          if not INPUT_DIR.exists() or not INPUT_DIR.is_dir():
-              raise FileNotFoundError(f"Input directory not found: {INPUT_DIR.resolve()}")
-
-          prompt_exts = {".pdf", ".md", ".txt"}
-          audio_exts = {".mp3", ".wav", ".m4a", ".aac"}
-          prompt_file: Path | None = None
-          audio_file: Path | None = None
-
-          for entry in sorted(INPUT_DIR.iterdir(), key=lambda p: p.name.lower()):
-              if not entry.is_file():
-                  continue
-              if entry.name.lower() == "readme.txt":
-                  continue
-              ext = entry.suffix.lower()
-              if prompt_file is None and ext in prompt_exts:
-                  prompt_file = entry
-              elif audio_file is None and ext in audio_exts:
-                  audio_file = entry
-
-          if prompt_file is None:
-              raise FileNotFoundError(
-                  "No .pdf, .md, or .txt prompt file found in input/ (excluding README.txt)."
-              )
-
-          log(f"Selected prompt file: {prompt_file}")
-          log(f"Selected audio file: {audio_file if audio_file else 'None (silent master)'}")
-          return prompt_file, audio_file
-
-
-      def extract_text_from_file(path: Path) -> str:
-          if path.suffix.lower() == ".pdf":
-              reader = PdfReader(str(path))
-              pages = [(page.extract_text() or "") for page in reader.pages]
-              text = "\n".join(pages)
-          else:
-              text = path.read_text(encoding="utf-8", errors="replace")
-          text = text.replace("\r\n", "\n").replace("\r", "\n")
-          return text
-
-
-      def parse_scenes(raw_text: str) -> list[dict[str, str]]:
-          sec_a_match = re.search(
-              r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*{1,2})?Section[ \t]+A\b[^\n]*",
-              raw_text,
-          )
-          if not sec_a_match:
-              raise ValueError("Could not locate 'Section A' heading in prompt file.")
-
-          sec_b_match = re.search(
-              r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*{1,2})?Section[ \t]+B\b[^\n]*",
-              raw_text[sec_a_match.end():],
-          )
-          if not sec_b_match:
-              raise ValueError("Could not locate 'Section B' heading after Section A.")
-
-          sec_b_start = sec_a_match.end() + sec_b_match.start()
-          sec_b_end_hdr = sec_a_match.end() + sec_b_match.end()
-          section_a_text = raw_text[sec_a_match.end():sec_b_start]
-          section_b_text = raw_text[sec_b_end_hdr:]
-
-          scene_start_re = re.compile(
-              r"^\s*(?:[-*]\s+)?(?:\*{1,2})?(\d{1,2})\.(?:\*{1,2})?(?:\s+(.+)|\s*)$"
-          )
-          boundary_re = re.compile(
-              r"^\s*(?:#{1,6}\s+|[-*_]{3,}\s*$|(?:\*{1,2})?(?:Batch|Part|Section|Note)\b)",
-              re.I,
-          )
-
-          scenes_a: dict[str, str] = {}
-          current_id: str | None = None
-          for raw_line in section_a_text.splitlines():
-              line = raw_line.strip()
-              if not line:
-                  current_id = None
-                  continue
-              if re.fullmatch(r"\d{1,3}", line):
-                  continue
-              if boundary_re.match(line):
-                  current_id = None
-                  continue
-              m = scene_start_re.match(line)
-              if m:
-                  num = int(m.group(1))
-                  if 1 <= num <= 99:
-                      sid = f"{num:02d}"
-                      desc = (m.group(2) or "").strip()
-                      if sid not in scenes_a:
-                          scenes_a[sid] = desc
-                          current_id = sid
-                          continue
-              if current_id is not None:
-                  scenes_a[current_id] = (
-                      f"{scenes_a[current_id]} {line}".strip()
-                      if scenes_a[current_id]
-                      else line
+              if res.returncode != 0:
+                  stderr = (res.stderr or "").strip()
+                  stdout = (res.stdout or "").strip()
+                  raise RuntimeError(
+                      f"Command failed (exit {res.returncode}): {' '.join(cmd)}\n"
+                      f"stdout: {stdout}\nstderr: {stderr}"
                   )
-
-          for sid in list(scenes_a.keys()):
-              cleaned = " ".join(scenes_a[sid].split()).strip()
-              cleaned = re.sub(r"^\*{1,2}(.+?)\*{1,2}$", r"\1", cleaned).strip()
-              if cleaned:
-                  scenes_a[sid] = cleaned
-              else:
-                  del scenes_a[sid]
-
-          chunk_matches = list(
-              re.finditer(
-                  r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*{1,2})?Chunk[ \t]+(\d{1,2})\b[^\n]*",
-                  section_b_text,
-              )
-          )
-          motion_re = re.compile(
-              r"(?ims)^[ \t]*(?:[-*][ \t]*)?(?:\*{1,2})?Motion[ \t]+prompt"
-              r"(?:\*{1,2})?[ \t]*:[ \t]*(?:\*{1,2})?\s*(.+?)"
-              r"(?=\n[ \t]*(?:#{1,6}[ \t]|[-*_]{3,}[ \t]*$|(?:\*{1,2})?(?:Spoken|Section|Chunk)[ \t]*:?)|\Z)"
-          )
-
-          chunks_b: dict[str, str] = {}
-          for idx, cm in enumerate(chunk_matches):
-              cnum = int(cm.group(1))
-              cid = f"{cnum:02d}"
-              body_start = cm.end()
-              body_end = (
-                  chunk_matches[idx + 1].start()
-                  if idx + 1 < len(chunk_matches)
-                  else len(section_b_text)
-              )
-              chunk_body = section_b_text[body_start:body_end]
-              mm = motion_re.search(chunk_body)
-              if mm:
-                  lines = [
-                      ln.strip()
-                      for ln in mm.group(1).splitlines()
-                      if ln.strip() and not re.fullmatch(r"\d{1,3}", ln.strip())
-                  ]
-                  motion_text = " ".join(" ".join(lines).split()).strip()
-                  motion_text = re.sub(r"^\*{1,2}(.+?)\*{1,2}$", r"\1", motion_text).strip()
-                  if motion_text and cid not in chunks_b:
-                      chunks_b[cid] = motion_text
-
-          if not scenes_a:
-              raise ValueError("No numbered scenes found in Section A.")
-
-          sorted_ids = sorted(scenes_a.keys(), key=lambda x: int(x))
-          paired: list[dict[str, str]] = []
-          missing_motion: list[str] = []
-          for sid in sorted_ids:
-              if sid not in chunks_b:
-                  missing_motion.append(sid)
-                  continue
-              full_image_prompt = f"{STYLE_PREFIX}{scenes_a[sid]}{STYLE_SUFFIX}"
-              paired.append(
-                  {
-                      "id": sid,
-                      "image_prompt": full_image_prompt,
-                      "motion_prompt": chunks_b[sid],
-                  }
-              )
-
-          if missing_motion:
-              raise ValueError(
-                  f"Missing Motion prompt in Section B for scenes: {', '.join(missing_motion)}"
-              )
-
-          if len(paired) != 45:
-              log(f"Warning: expected 45 scenes, parsed {len(paired)} scenes.")
-          else:
-              log("Successfully parsed and paired all 45 scenes (01-45).")
-
-          return paired
+              return res
 
 
-      def create_context(browser):
-          context = browser.new_context(
-              viewport={"width": 1280, "height": 900},
-              accept_downloads=True,
-              user_agent=(
-                  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                  "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-              ),
-          )
-          context.add_init_script(
-              "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
-          )
-          return context
+          def discover_inputs() -> tuple[Path, Path | None]:
+              if not INPUT_DIR.exists() or not INPUT_DIR.is_dir():
+                  raise FileNotFoundError(f"Input directory not found: {INPUT_DIR.resolve()}")
 
+              prompt_exts = {".pdf", ".md", ".txt"}
+              audio_exts = {".mp3", ".wav", ".m4a", ".aac"}
+              prompt_file: Path | None = None
+              audio_file: Path | None = None
 
-      def is_non_workspace_element(locator) -> bool:
-          try:
-              return bool(
-                  locator.evaluate(
-                      "el => !!el.closest('nav, footer, a[href]')"
-                  )
-              )
-          except Exception:
-              return True
-
-
-      def dismiss_overlays(page) -> None:
-          selectors = [
-              'button:has-text("Accept All")',
-              'button:has-text("Accept")',
-              'button:has-text("I agree")',
-              'button:has-text("Agree")',
-              'button:has-text("Got it")',
-              'button[aria-label="Close"]',
-          ]
-          for sel in selectors:
-              try:
-                  loc = page.locator(sel).first
-                  if loc.is_visible(timeout=300):
-                      if not is_non_workspace_element(loc):
-                          loc.click(timeout=1000)
-                          page.wait_for_timeout(200)
-              except Exception:
-                  pass
-
-
-      def navigate_to_tool(
-          page,
-          primary_url: str,
-          fallback_url: str,
-          app_path_fragment: str,
-          ready_selector: str,
-      ) -> None:
-          log(f"Navigating to {primary_url}")
-          page.goto(primary_url, wait_until="domcontentloaded", timeout=60000)
-          try:
-              page.locator(ready_selector).first.wait_for(state="attached", timeout=6000)
-              dismiss_overlays(page)
-              return
-          except PlaywrightTimeoutError:
-              pass
-
-          dismiss_overlays(page)
-          cta_selectors = [
-              f'a[href*="{app_path_fragment}"]',
-              'a:has-text("Start Creating")',
-              'button:has-text("Start Creating")',
-              'a:has-text("Generate Image")',
-              'a:has-text("Generate Video")',
-              'a:has-text("Try Now")',
-              'a:has-text("Create Free")',
-          ]
-          for sel in cta_selectors:
-              try:
-                  cta = page.locator(sel).first
-                  if cta.is_visible(timeout=500):
-                      log(f"Clicking CTA '{sel}' to reach workspace")
-                      cta.click(timeout=5000)
-                      page.locator(ready_selector).first.wait_for(
-                          state="attached", timeout=12000
-                      )
-                      dismiss_overlays(page)
-                      return
-              except Exception:
-                  pass
-
-          log(f"Direct fallback navigation to {fallback_url}")
-          page.goto(fallback_url, wait_until="domcontentloaded", timeout=60000)
-          page.locator(ready_selector).first.wait_for(state="attached", timeout=30000)
-          dismiss_overlays(page)
-
-
-      def try_select_native(page, option_regex: re.Pattern) -> bool:
-          selects = page.locator("select")
-          count = selects.count()
-          for idx in range(count):
-              sel = selects.nth(idx)
-              try:
-                  if not sel.is_visible(timeout=200) or is_non_workspace_element(sel):
+              for entry in sorted(INPUT_DIR.iterdir(), key=lambda p: p.name.lower()):
+                  if not entry.is_file():
                       continue
-                  options = sel.locator("option")
-                  for oidx in range(options.count()):
-                      opt_text = (options.nth(oidx).inner_text() or "").strip()
-                      if option_regex.search(opt_text):
-                          sel.select_option(label=opt_text)
-                          page.wait_for_timeout(300)
-                          return True
-              except Exception:
-                  continue
-          return False
+                  if entry.name.lower() == "readme.txt":
+                      continue
+                  ext = entry.suffix.lower()
+                  if prompt_file is None and ext in prompt_exts:
+                      prompt_file = entry
+                  elif audio_file is None and ext in audio_exts:
+                      audio_file = entry
+
+              if prompt_file is None:
+                  raise FileNotFoundError(
+                      "No .pdf, .md, or .txt prompt file found in input/ (excluding README.txt)."
+                  )
+
+              log(f"Selected prompt file: {prompt_file}")
+              log(f"Selected audio file: {audio_file if audio_file else 'None (silent master)'}")
+              return prompt_file, audio_file
 
 
-      def click_visible_workspace_item(page, regex: re.Pattern, containers=None) -> bool:
-          if containers is None:
-              scopes = [
-                  page.locator(
-                      '[role="listbox"], [role="menu"], [role="dialog"], '
-                      '[data-radix-popper-content-wrapper], [data-state="open"]'
+          def extract_text_from_file(path: Path) -> str:
+              if path.suffix.lower() == ".pdf":
+                  reader = PdfReader(str(path))
+                  pages = [(page.extract_text() or "") for page in reader.pages]
+                  text = "\n".join(pages)
+              else:
+                  text = path.read_text(encoding="utf-8", errors="replace")
+              text = text.replace("\r\n", "\n").replace("\r", "\n")
+              return text
+
+
+          def parse_scenes(raw_text: str) -> list[dict[str, str]]:
+              sec_a_match = re.search(
+                  r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*{1,2})?Section[ \t]+A\b[^\n]*",
+                  raw_text,
+              )
+              if not sec_a_match:
+                  raise ValueError("Could not locate 'Section A' heading in prompt file.")
+
+              sec_b_match = re.search(
+                  r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*{1,2})?Section[ \t]+B\b[^\n]*",
+                  raw_text[sec_a_match.end():],
+              )
+              if not sec_b_match:
+                  raise ValueError("Could not locate 'Section B' heading after Section A.")
+
+              sec_b_start = sec_a_match.end() + sec_b_match.start()
+              sec_b_end_hdr = sec_a_match.end() + sec_b_match.end()
+              section_a_text = raw_text[sec_a_match.end():sec_b_start]
+              section_b_text = raw_text[sec_b_end_hdr:]
+
+              scene_start_re = re.compile(
+                  r"^\s*(?:[-*]\s+)?(?:\*{1,2})?(\d{1,2})\.(?:\*{1,2})?(?:\s+(.+)|\s*)$"
+              )
+              boundary_re = re.compile(
+                  r"^\s*(?:#{1,6}\s+|[-*_]{3,}\s*$|(?:\*{1,2})?(?:Batch|Part|Section|Note)\b)",
+                  re.I,
+              )
+
+              scenes_a: dict[str, str] = {}
+              current_id: str | None = None
+              for raw_line in section_a_text.splitlines():
+                  line = raw_line.strip()
+                  if not line:
+                      current_id = None
+                      continue
+                  if re.fullmatch(r"\d{1,3}", line):
+                      continue
+                  if boundary_re.match(line):
+                      current_id = None
+                      continue
+                  m = scene_start_re.match(line)
+                  if m:
+                      num = int(m.group(1))
+                      if 1 <= num <= 99:
+                          sid = f"{num:02d}"
+                          desc = (m.group(2) or "").strip()
+                          if sid not in scenes_a:
+                              scenes_a[sid] = desc
+                              current_id = sid
+                              continue
+                  if current_id is not None:
+                      scenes_a[current_id] = (
+                          f"{scenes_a[current_id]} {line}".strip()
+                          if scenes_a[current_id]
+                          else line
+                      )
+
+              for sid in list(scenes_a.keys()):
+                  cleaned = " ".join(scenes_a[sid].split()).strip()
+                  cleaned = re.sub(r"^\*{1,2}(.+?)\*{1,2}$", r"\1", cleaned).strip()
+                  if cleaned:
+                      scenes_a[sid] = cleaned
+                  else:
+                      del scenes_a[sid]
+
+              chunk_matches = list(
+                  re.finditer(
+                      r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*{1,2})?Chunk[ \t]+(\d{1,2})\b[^\n]*",
+                      section_b_text,
+                  )
+              )
+              motion_re = re.compile(
+                  r"(?ims)^[ \t]*(?:[-*][ \t]*)?(?:\*{1,2})?Motion[ \t]+prompt"
+                  r"(?:\*{1,2})?[ \t]*:[ \t]*(?:\*{1,2})?\s*(.+?)"
+                  r"(?=\n[ \t]*(?:#{1,6}[ \t]|[-*_]{3,}[ \t]*$|(?:\*{1,2})?(?:Spoken|Section|Chunk)[ \t]*:?)|\Z)"
+              )
+
+              chunks_b: dict[str, str] = {}
+              for idx, cm in enumerate(chunk_matches):
+                  cnum = int(cm.group(1))
+                  cid = f"{cnum:02d}"
+                  body_start = cm.end()
+                  body_end = (
+                      chunk_matches[idx + 1].start()
+                      if idx + 1 < len(chunk_matches)
+                      else len(section_b_text)
+                  )
+                  chunk_body = section_b_text[body_start:body_end]
+                  mm = motion_re.search(chunk_body)
+                  if mm:
+                      lines = [
+                          ln.strip()
+                          for ln in mm.group(1).splitlines()
+                          if ln.strip() and not re.fullmatch(r"\d{1,3}", ln.strip())
+                      ]
+                      motion_text = " ".join(" ".join(lines).split()).strip()
+                      motion_text = re.sub(r"^\*{1,2}(.+?)\*{1,2}$", r"\1", motion_text).strip()
+                      if motion_text and cid not in chunks_b:
+                          chunks_b[cid] = motion_text
+
+              if not scenes_a:
+                  raise ValueError("No numbered scenes found in Section A.")
+
+              sorted_ids = sorted(scenes_a.keys(), key=lambda x: int(x))
+              paired: list[dict[str, str]] = []
+              missing_motion: list[str] = []
+              for sid in sorted_ids:
+                  if sid not in chunks_b:
+                      missing_motion.append(sid)
+                      continue
+                  full_image_prompt = f"{STYLE_PREFIX}{scenes_a[sid]}{STYLE_SUFFIX}"
+                  paired.append(
+                      {
+                          "id": sid,
+                          "image_prompt": full_image_prompt,
+                          "motion_prompt": chunks_b[sid],
+                      }
+                  )
+
+              if missing_motion:
+                  raise ValueError(
+                      f"Missing Motion prompt in Section B for scenes: {', '.join(missing_motion)}"
+                  )
+
+              if len(paired) != 45:
+                  log(f"Warning: expected 45 scenes, parsed {len(paired)} scenes.")
+              else:
+                  log("Successfully parsed and paired all 45 scenes (01-45).")
+
+              return paired
+
+
+          def create_context(browser):
+              context = browser.new_context(
+                  viewport={"width": 1280, "height": 900},
+                  accept_downloads=True,
+                  user_agent=(
+                      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
                   ),
-                  page.locator("body"),
-              ]
-          else:
-              scopes = containers
+              )
+              context.add_init_script(
+                  "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
+              )
+              return context
 
-          item_selectors = (
-              '[role="option"], [role="menuitem"], [role="radio"], '
-              '[role="tab"], button, [role="button"], li, label, div, span'
-          )
-          for scope in scopes:
+
+          def is_non_workspace_element(locator) -> bool:
               try:
-                  scope_count = scope.count()
+                  return bool(
+                      locator.evaluate(
+                          "el => !!el.closest('nav, footer, a[href]')"
+                      )
+                  )
               except Exception:
-                  continue
-              for sidx in range(scope_count):
-                  sub = scope.nth(sidx)
+                  return True
+
+
+          def dismiss_overlays(page) -> None:
+              selectors = [
+                  'button:has-text("Accept All")',
+                  'button:has-text("Accept")',
+                  'button:has-text("I agree")',
+                  'button:has-text("Agree")',
+                  'button:has-text("Got it")',
+                  'button[aria-label="Close"]',
+              ]
+              for sel in selectors:
                   try:
-                      if not sub.is_visible(timeout=200):
+                      loc = page.locator(sel).first
+                      if loc.is_visible(timeout=300):
+                          if not is_non_workspace_element(loc):
+                              loc.click(timeout=1000)
+                              page.wait_for_timeout(200)
+                  except Exception:
+                      pass
+
+
+          def navigate_to_tool(
+              page,
+              primary_url: str,
+              fallback_url: str,
+              app_path_fragment: str,
+              ready_selector: str,
+          ) -> None:
+              log(f"Navigating to {primary_url}")
+              page.goto(primary_url, wait_until="domcontentloaded", timeout=60000)
+              try:
+                  page.locator(ready_selector).first.wait_for(state="attached", timeout=6000)
+                  dismiss_overlays(page)
+                  return
+              except PlaywrightTimeoutError:
+                  pass
+
+              dismiss_overlays(page)
+              cta_selectors = [
+                  f'a[href*="{app_path_fragment}"]',
+                  'a:has-text("Start Creating")',
+                  'button:has-text("Start Creating")',
+                  'a:has-text("Generate Image")',
+                  'a:has-text("Generate Video")',
+                  'a:has-text("Try Now")',
+                  'a:has-text("Create Free")',
+              ]
+              for sel in cta_selectors:
+                  try:
+                      cta = page.locator(sel).first
+                      if cta.is_visible(timeout=500):
+                          log(f"Clicking CTA '{sel}' to reach workspace")
+                          cta.click(timeout=5000)
+                          page.locator(ready_selector).first.wait_for(
+                              state="attached", timeout=12000
+                          )
+                          dismiss_overlays(page)
+                          return
+                  except Exception:
+                      pass
+
+              log(f"Direct fallback navigation to {fallback_url}")
+              page.goto(fallback_url, wait_until="domcontentloaded", timeout=60000)
+              page.locator(ready_selector).first.wait_for(state="attached", timeout=30000)
+              dismiss_overlays(page)
+
+
+          def try_select_native(page, option_regex: re.Pattern) -> bool:
+              selects = page.locator("select")
+              count = selects.count()
+              for idx in range(count):
+                  sel = selects.nth(idx)
+                  try:
+                      if not sel.is_visible(timeout=200) or is_non_workspace_element(sel):
                           continue
+                      options = sel.locator("option")
+                      for oidx in range(options.count()):
+                          opt_text = (options.nth(oidx).inner_text() or "").strip()
+                          if option_regex.search(opt_text):
+                              sel.select_option(label=opt_text)
+                              page.wait_for_timeout(300)
+                              return True
                   except Exception:
                       continue
-                  candidates = sub.locator(item_selectors).filter(has_text=regex)
-                  cand_count = candidates.count()
-                  for cidx in range(cand_count - 1, -1, -1):
-                      cand = candidates.nth(cidx)
-                      try:
-                          if not cand.is_visible(timeout=200):
-                              continue
-                          if is_non_workspace_element(cand):
-                              continue
-                          txt = " ".join((cand.inner_text() or "").split())
-                          if len(txt) > 80:
-                              continue
-                          cand.scroll_into_view_if_needed(timeout=1500)
-                          cand.click(timeout=3000)
-                          page.wait_for_timeout(300)
-                          return True
-                      except Exception:
-                          continue
-          return False
+              return False
 
 
-      def select_vheer_quality(page) -> None:
-          exact_re = re.compile(r"^\s*Vheer\s*Quality\s*$", re.I)
-          contains_re = re.compile(r"Vheer\s*Quality", re.I)
-
-          if try_select_native(page, contains_re):
-              log("Selected 'Vheer Quality' via native select.")
-              return
-
-          direct_pills = page.locator(
-              'button, [role="radio"], [role="option"], [role="tab"]'
-          ).filter(has_text=exact_re)
-          pill_count = direct_pills.count()
-
-          trigger_re = re.compile(r"Model|SeeDream|Flux|Nano|Minimax|Quality", re.I)
-          triggers = page.locator('button, [role="combobox"], [role="button"]').filter(
-              has_text=trigger_re
-          )
-          tcount = triggers.count()
-          for idx in range(tcount):
-              trig = triggers.nth(idx)
-              try:
-                  if not trig.is_visible(timeout=250) or is_non_workspace_element(trig):
-                      continue
-                  trig_text = " ".join((trig.inner_text() or "").split())
-                  if len(trig_text) > 100:
-                      continue
-                  trig.scroll_into_view_if_needed(timeout=1500)
-                  trig.click(timeout=3000)
-                  page.wait_for_timeout(450)
-
-                  popover_scope = [
+          def click_visible_workspace_item(page, regex: re.Pattern, containers=None) -> bool:
+              if containers is None:
+                  scopes = [
                       page.locator(
                           '[role="listbox"], [role="menu"], [role="dialog"], '
                           '[data-radix-popper-content-wrapper], [data-state="open"]'
-                      )
+                      ),
+                      page.locator("body"),
                   ]
-                  if click_visible_workspace_item(page, contains_re, popover_scope):
-                      log("Selected 'Vheer Quality' from model dropdown.")
-                      return
+              else:
+                  scopes = containers
 
-                  after_pills = page.locator(
-                      'button, [role="option"], [role="menuitem"], [role="radio"], li, div, span'
-                  ).filter(has_text=exact_re)
-                  if after_pills.count() > pill_count:
-                      for aidx in range(after_pills.count() - 1, -1, -1):
-                          opt = after_pills.nth(aidx)
+              item_selectors = (
+                  '[role="option"], [role="menuitem"], [role="radio"], '
+                  '[role="tab"], button, [role="button"], li, label, div, span'
+              )
+              for scope in scopes:
+                  try:
+                      scope_count = scope.count()
+                  except Exception:
+                      continue
+                  for sidx in range(scope_count):
+                      sub = scope.nth(sidx)
+                      try:
+                          if not sub.is_visible(timeout=200):
+                              continue
+                      except Exception:
+                          continue
+                      candidates = sub.locator(item_selectors).filter(has_text=regex)
+                      cand_count = candidates.count()
+                      for cidx in range(cand_count - 1, -1, -1):
+                          cand = candidates.nth(cidx)
                           try:
-                              if opt.is_visible(timeout=200) and not is_non_workspace_element(opt):
-                                  opt.click(timeout=3000)
-                                  page.wait_for_timeout(300)
-                                  log("Selected 'Vheer Quality' option after opening selector.")
-                                  return
+                              if not cand.is_visible(timeout=200):
+                                  continue
+                              if is_non_workspace_element(cand):
+                                  continue
+                              txt = " ".join((cand.inner_text() or "").split())
+                              if len(txt) > 80:
+                                  continue
+                              cand.scroll_into_view_if_needed(timeout=1500)
+                              cand.click(timeout=3000)
+                              page.wait_for_timeout(300)
+                              return True
                           except Exception:
                               continue
-
-                  try:
-                      page.keyboard.press("Escape")
-                      page.wait_for_timeout(200)
-                  except Exception:
-                      pass
-              except Exception:
-                  continue
-
-          if click_visible_workspace_item(page, exact_re):
-              log("Selected 'Vheer Quality' via direct workspace button.")
-              return
-
-          active_markers = page.locator("button, [role='combobox'], span, div").filter(
-              has_text=contains_re
-          )
-          for idx in range(active_markers.count()):
-              m = active_markers.nth(idx)
-              try:
-                  if m.is_visible(timeout=200) and not is_non_workspace_element(m):
-                      log("Confirmed 'Vheer Quality' is visible/active in workspace.")
-                      return
-              except Exception:
-                  continue
-
-          raise RuntimeError("Could not locate or select 'Vheer Quality' model.")
-
-
-      def select_aspect_ratio_16_9(page, optional: bool = False) -> bool:
-          exact_16_9_re = re.compile(r"^\s*16\s*:\s*9(?:\s*\(.*\))?\s*$", re.I)
-          contains_16_9_re = re.compile(r"(?:^|\b)16\s*:\s*9(?:\b|$)", re.I)
-
-          if try_select_native(page, contains_16_9_re):
-              log("Selected '16:9' aspect ratio via native select.")
-              return True
-
-          direct_pills = page.locator(
-              'button, [role="radio"], [role="option"], [role="tab"], [role="button"], label'
-          ).filter(has_text=exact_16_9_re)
-          for idx in range(direct_pills.count()):
-              pill = direct_pills.nth(idx)
-              try:
-                  if pill.is_visible(timeout=250) and not is_non_workspace_element(pill):
-                      pill.scroll_into_view_if_needed(timeout=1500)
-                      pill.click(timeout=3000)
-                      page.wait_for_timeout(300)
-                      log("Selected '16:9' aspect ratio directly.")
-                      return True
-              except Exception:
-                  continue
-
-          ratio_trigger_re = re.compile(r"1:1|9:16|4:3|Aspect|Ratio|Size|Auto", re.I)
-          triggers = page.locator('button, [role="combobox"], [role="button"]').filter(
-              has_text=ratio_trigger_re
-          )
-          for idx in range(triggers.count()):
-              trig = triggers.nth(idx)
-              try:
-                  if not trig.is_visible(timeout=250) or is_non_workspace_element(trig):
-                      continue
-                  trig_text = " ".join((trig.inner_text() or "").split())
-                  if len(trig_text) > 80:
-                      continue
-                  trig.scroll_into_view_if_needed(timeout=1500)
-                  trig.click(timeout=3000)
-                  page.wait_for_timeout(450)
-                  if click_visible_workspace_item(page, exact_16_9_re):
-                      log(f"Selected '16:9' from dropdown triggered by '{trig_text}'.")
-                      return True
-                  if click_visible_workspace_item(page, contains_16_9_re):
-                      log(f"Selected '16:9' option from dropdown triggered by '{trig_text}'.")
-                      return True
-                  try:
-                      page.keyboard.press("Escape")
-                      page.wait_for_timeout(200)
-                  except Exception:
-                      pass
-              except Exception:
-                  continue
-
-          if optional:
-              log("16:9 aspect ratio control not available on video page; using page default.")
               return False
 
-          raise RuntimeError("Could not locate or select '16:9' aspect ratio.")
+
+          def select_vheer_quality(page) -> None:
+              exact_re = re.compile(r"^\s*Vheer\s*Quality\s*$", re.I)
+              contains_re = re.compile(r"Vheer\s*Quality", re.I)
+
+              if try_select_native(page, contains_re):
+                  log("Selected 'Vheer Quality' via native select.")
+                  return
+
+              direct_pills = page.locator(
+                  'button, [role="radio"], [role="option"], [role="tab"]'
+              ).filter(has_text=exact_re)
+              pill_count = direct_pills.count()
+
+              trigger_re = re.compile(r"Model|SeeDream|Flux|Nano|Minimax|Quality", re.I)
+              triggers = page.locator('button, [role="combobox"], [role="button"]').filter(
+                  has_text=trigger_re
+              )
+              tcount = triggers.count()
+              for idx in range(tcount):
+                  trig = triggers.nth(idx)
+                  try:
+                      if not trig.is_visible(timeout=250) or is_non_workspace_element(trig):
+                          continue
+                      trig_text = " ".join((trig.inner_text() or "").split())
+                      if len(trig_text) > 100:
+                          continue
+                      trig.scroll_into_view_if_needed(timeout=1500)
+                      trig.click(timeout=3000)
+                      page.wait_for_timeout(450)
+
+                      popover_scope = [
+                          page.locator(
+                              '[role="listbox"], [role="menu"], [role="dialog"], '
+                              '[data-radix-popper-content-wrapper], [data-state="open"]'
+                          )
+                      ]
+                      if click_visible_workspace_item(page, contains_re, popover_scope):
+                          log("Selected 'Vheer Quality' from model dropdown.")
+                          return
+
+                      after_pills = page.locator(
+                          'button, [role="option"], [role="menuitem"], [role="radio"], li, div, span'
+                      ).filter(has_text=exact_re)
+                      if after_pills.count() > pill_count:
+                          for aidx in range(after_pills.count() - 1, -1, -1):
+                              opt = after_pills.nth(aidx)
+                              try:
+                                  if opt.is_visible(timeout=200) and not is_non_workspace_element(opt):
+                                      opt.click(timeout=3000)
+                                      page.wait_for_timeout(300)
+                                      log("Selected 'Vheer Quality' option after opening selector.")
+                                      return
+                              except Exception:
+                                  continue
+
+                      try:
+                          page.keyboard.press("Escape")
+                          page.wait_for_timeout(200)
+                      except Exception:
+                          pass
+                  except Exception:
+                      continue
+
+              if click_visible_workspace_item(page, exact_re):
+                  log("Selected 'Vheer Quality' via direct workspace button.")
+                  return
+
+              active_markers = page.locator("button, [role='combobox'], span, div").filter(
+                  has_text=contains_re
+              )
+              for idx in range(active_markers.count()):
+                  m = active_markers.nth(idx)
+                  try:
+                      if m.is_visible(timeout=200) and not is_non_workspace_element(m):
+                          log("Confirmed 'Vheer Quality' is visible/active in workspace.")
+                          return
+                  except Exception:
+                      continue
+
+              raise RuntimeError("Could not locate or select 'Vheer Quality' model.")
 
 
-      def find_workspace_generate_button(page):
-          gen_re = re.compile(
-              r"^\s*Generate(?:\s*(?:Image|Video|\|\s*\d+))?\s*$",
-              re.I,
-          )
-          candidates = page.locator('button, [role="button"]').filter(has_text=gen_re)
-          for idx in range(candidates.count()):
-              btn = candidates.nth(idx)
-              try:
-                  if btn.is_visible(timeout=500) and not is_non_workspace_element(btn):
-                      return btn
-              except Exception:
-                  continue
+          def select_aspect_ratio_16_9(page, optional: bool = False) -> bool:
+              exact_16_9_re = re.compile(r"^\s*16\s*:\s*9(?:\s*\(.*\))?\s*$", re.I)
+              contains_16_9_re = re.compile(r"(?:^|\b)16\s*:\s*9(?:\b|$)", re.I)
 
-          fallback = page.locator('button, [role="button"]').filter(
-              has_text=re.compile(r"\bGenerate\b", re.I)
-          )
-          for idx in range(fallback.count()):
-              btn = fallback.nth(idx)
-              try:
-                  txt = " ".join((btn.inner_text() or "").split())
-                  if (
-                      btn.is_visible(timeout=500)
-                      and not is_non_workspace_element(btn)
-                      and "enhance" not in txt.lower()
-                      and "prompt" not in txt.lower()
-                  ):
-                      return btn
-              except Exception:
-                  continue
+              if try_select_native(page, contains_16_9_re):
+                  log("Selected '16:9' aspect ratio via native select.")
+                  return True
 
-          raise RuntimeError("Could not find visible 'Generate' button.")
+              direct_pills = page.locator(
+                  'button, [role="radio"], [role="option"], [role="tab"], [role="button"], label'
+              ).filter(has_text=exact_16_9_re)
+              for idx in range(direct_pills.count()):
+                  pill = direct_pills.nth(idx)
+                  try:
+                      if pill.is_visible(timeout=250) and not is_non_workspace_element(pill):
+                          pill.scroll_into_view_if_needed(timeout=1500)
+                          pill.click(timeout=3000)
+                          page.wait_for_timeout(300)
+                          log("Selected '16:9' aspect ratio directly.")
+                          return True
+                  except Exception:
+                      continue
+
+              ratio_trigger_re = re.compile(r"1:1|9:16|4:3|Aspect|Ratio|Size|Auto", re.I)
+              triggers = page.locator('button, [role="combobox"], [role="button"]').filter(
+                  has_text=ratio_trigger_re
+              )
+              for idx in range(triggers.count()):
+                  trig = triggers.nth(idx)
+                  try:
+                      if not trig.is_visible(timeout=250) or is_non_workspace_element(trig):
+                          continue
+                      trig_text = " ".join((trig.inner_text() or "").split())
+                      if len(trig_text) > 80:
+                          continue
+                      trig.scroll_into_view_if_needed(timeout=1500)
+                      trig.click(timeout=3000)
+                      page.wait_for_timeout(450)
+                      if click_visible_workspace_item(page, exact_16_9_re):
+                          log(f"Selected '16:9' from dropdown triggered by '{trig_text}'.")
+                          return True
+                      if click_visible_workspace_item(page, contains_16_9_re):
+                          log(f"Selected '16:9' option from dropdown triggered by '{trig_text}'.")
+                          return True
+                      try:
+                          page.keyboard.press("Escape")
+                          page.wait_for_timeout(200)
+                      except Exception:
+                          pass
+                  except Exception:
+                      continue
+
+              if optional:
+                  log("16:9 aspect ratio control not available on video page; using page default.")
+                  return False
+
+              raise RuntimeError("Could not locate or select '16:9' aspect ratio.")
 
 
-      def count_visible_workspace_downloads(page) -> int:
-          locs = page.locator(DOWNLOAD_SELECTOR)
-          visible_count = 0
-          for idx in range(locs.count()):
-              item = locs.nth(idx)
-              try:
-                  if item.is_visible(timeout=100) and not is_non_workspace_element(item):
-                      visible_count += 1
-              except Exception:
-                  continue
-          return visible_count
+          def find_workspace_generate_button(page):
+              gen_re = re.compile(
+                  r"^\s*Generate(?:\s*(?:Image|Video|\|\s*\d+))?\s*$",
+                  re.I,
+              )
+              candidates = page.locator('button, [role="button"]').filter(has_text=gen_re)
+              for idx in range(candidates.count()):
+                  btn = candidates.nth(idx)
+                  try:
+                      if btn.is_visible(timeout=500) and not is_non_workspace_element(btn):
+                          return btn
+                  except Exception:
+                      continue
+
+              fallback = page.locator('button, [role="button"]').filter(
+                  has_text=re.compile(r"\bGenerate\b", re.I)
+              )
+              for idx in range(fallback.count()):
+                  btn = fallback.nth(idx)
+                  try:
+                      txt = " ".join((btn.inner_text() or "").split())
+                      if (
+                          btn.is_visible(timeout=500)
+                          and not is_non_workspace_element(btn)
+                          and "enhance" not in txt.lower()
+                          and "prompt" not in txt.lower()
+                      ):
+                          return btn
+                  except Exception:
+                      continue
+
+              raise RuntimeError("Could not find visible 'Generate' button.")
 
 
-      def wait_and_download(page, before_count: int, timeout_ms: int, dest_raw: Path) -> Path:
-          deadline = time.monotonic() + (timeout_ms / 1000.0)
-          target_btn = None
-
-          while time.monotonic() < deadline:
+          def count_visible_workspace_downloads(page) -> int:
               locs = page.locator(DOWNLOAD_SELECTOR)
-              visible_items = []
+              visible_count = 0
               for idx in range(locs.count()):
                   item = locs.nth(idx)
                   try:
                       if item.is_visible(timeout=100) and not is_non_workspace_element(item):
-                          visible_items.append(item)
+                          visible_count += 1
                   except Exception:
                       continue
-
-              if len(visible_items) > before_count:
-                  candidate = visible_items[-1]
-                  try:
-                      if candidate.is_enabled(timeout=200):
-                          target_btn = candidate
-                          break
-                  except Exception:
-                      pass
-              elif before_count == 0 and len(visible_items) >= 1:
-                  candidate = visible_items[0]
-                  try:
-                      if candidate.is_enabled(timeout=200):
-                          target_btn = candidate
-                          break
-                  except Exception:
-                      pass
-
-              page.wait_for_timeout(1000)
-
-          if target_btn is None:
-              raise PlaywrightTimeoutError(
-                  f"Timed out after {timeout_ms}ms waiting for Download button to appear."
-              )
-
-          dest_raw.parent.mkdir(parents=True, exist_ok=True)
-          target_btn.scroll_into_view_if_needed(timeout=3000)
-          with page.expect_download(timeout=60000) as download_info:
-              target_btn.click(timeout=10000)
-          download = download_info.value
-          suggested = download.suggested_filename or dest_raw.name
-          suffix = Path(suggested).suffix or dest_raw.suffix
-          saved_path = dest_raw.with_suffix(suffix)
-          download.save_as(str(saved_path))
-          log(f"Downloaded asset: {saved_path} (suggested: {suggested})")
-          return saved_path
+              return visible_count
 
 
-      def ensure_valid_png(raw_path: Path, target_png: Path) -> None:
-          if not raw_path.exists() or raw_path.stat().st_size < 1024:
-              raise RuntimeError(f"Downloaded image file invalid or too small: {raw_path}")
-          with open(raw_path, "rb") as f:
-              magic = f.read(8)
-          target_png.parent.mkdir(parents=True, exist_ok=True)
-          if magic == b"\x89PNG\r\n\x1a\n":
-              shutil.move(str(raw_path), str(target_png))
-          else:
-              run_cmd(
-                  [
-                      "ffmpeg",
-                      "-y",
-                      "-hide_banner",
-                      "-loglevel",
-                      "error",
-                      "-i",
-                      str(raw_path),
-                      "-frames:v",
-                      "1",
-                      str(target_png),
-                  ]
-              )
-              raw_path.unlink(missing_ok=True)
-          if not target_png.exists() or target_png.stat().st_size < 1024:
-              raise RuntimeError(f"Failed to produce valid PNG at {target_png}")
+          def wait_and_download(page, before_count: int, timeout_ms: int, dest_raw: Path) -> Path:
+              deadline = time.monotonic() + (timeout_ms / 1000.0)
+              target_btn = None
 
-
-      def probe_video_duration(video_path: Path) -> float:
-          for entry_flag, stream_args in [
-              ("format=duration", []),
-              ("stream=duration", ["-select_streams", "v:0"]),
-          ]:
-              res = subprocess.run(
-                  [
-                      "ffprobe",
-                      "-v",
-                      "error",
-                      *stream_args,
-                      "-show_entries",
-                      entry_flag,
-                      "-of",
-                      "default=noprint_wrappers=1:nokey=1",
-                      str(video_path),
-                  ],
-                  capture_output=True,
-                  text=True,
-                  check=False,
-              )
-              lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
-              if lines and lines[0].upper() != "N/A":
-                  try:
-                      dur = float(lines[0])
-                      if dur > 0.1:
-                          return dur
-                  except ValueError:
-                      pass
-          raise RuntimeError(f"Could not probe valid duration for video: {video_path}")
-
-
-      def ensure_valid_mp4(raw_path: Path, target_mp4: Path) -> None:
-          if not raw_path.exists() or raw_path.stat().st_size < 4096:
-              raise RuntimeError(f"Downloaded video file invalid or too small: {raw_path}")
-          _ = probe_video_duration(raw_path)
-          target_mp4.parent.mkdir(parents=True, exist_ok=True)
-          if raw_path.suffix.lower() == ".mp4":
-              shutil.move(str(raw_path), str(target_mp4))
-          else:
-              run_cmd(
-                  [
-                      "ffmpeg",
-                      "-y",
-                      "-hide_banner",
-                      "-loglevel",
-                      "error",
-                      "-i",
-                      str(raw_path),
-                      "-c:v",
-                      "libx264",
-                      "-pix_fmt",
-                      "yuv420p",
-                      "-an",
-                      str(target_mp4),
-                  ]
-              )
-              raw_path.unlink(missing_ok=True)
-          if not target_mp4.exists() or target_mp4.stat().st_size < 4096:
-              raise RuntimeError(f"Failed to produce valid MP4 at {target_mp4}")
-
-
-      def capture_debug_screenshot(page, scene_id: str) -> None:
-          try:
-              debug_path = OUTPUT_DIR / f"debug_{scene_id}.png"
-              page.screenshot(path=str(debug_path), full_page=True)
-              log(f"Saved debug screenshot: {debug_path}")
-          except Exception as exc:
-              log(f"Warning: failed to save debug screenshot for {scene_id}: {exc}")
-
-
-      def generate_scene_image(browser, scene_id: str, image_prompt: str, img_path: Path) -> None:
-          if img_path.exists() and img_path.stat().st_size >= 1024:
-              log(f"[Scene {scene_id}] Step A skipped; image already exists at {img_path}")
-              return
-
-          last_err: Exception | None = None
-          for attempt in range(1, MAX_RETRIES + 2):
-              context = None
-              page = None
-              try:
-                  log(f"[Scene {scene_id}] Step A (Image Gen) attempt {attempt}/{MAX_RETRIES + 1}")
-                  context = create_context(browser)
-                  page = context.new_page()
-
-                  navigate_to_tool(
-                      page,
-                      IMAGE_GEN_URL,
-                      IMAGE_GEN_FALLBACK_URL,
-                      "/app/text-to-image",
-                      "textarea",
-                  )
-                  select_vheer_quality(page)
-                  select_aspect_ratio_16_9(page, optional=False)
-
-                  textarea = page.locator("textarea").first
-                  textarea.wait_for(state="visible", timeout=20000)
-                  textarea.click()
-                  textarea.fill("")
-                  textarea.fill(image_prompt)
-
-                  before_downloads = count_visible_workspace_downloads(page)
-                  gen_btn = find_workspace_generate_button(page)
-                  gen_btn.scroll_into_view_if_needed(timeout=3000)
-                  gen_btn.click(timeout=10000)
-                  log(f"[Scene {scene_id}] Clicked Generate for image; waiting up to 150s...")
-
-                  raw_dl = wait_and_download(
-                      page,
-                      before_downloads,
-                      IMAGE_DOWNLOAD_TIMEOUT_MS,
-                      TMP_DIR / f"raw_img_{scene_id}.bin",
-                  )
-                  ensure_valid_png(raw_dl, img_path)
-                  log(f"[Scene {scene_id}] Saved image -> {img_path}")
-                  return
-              except (PlaywrightTimeoutError, PlaywrightError, RuntimeError, OSError) as exc:
-                  last_err = exc
-                  log(f"[Scene {scene_id}] Step A error on attempt {attempt}: {exc}")
-                  traceback.print_exc()
-                  if page is not None:
-                      capture_debug_screenshot(page, scene_id)
-                  if attempt <= MAX_RETRIES:
-                      log(f"[Scene {scene_id}] Retrying Step A in 5s...")
-                      time.sleep(5)
-              finally:
-                  if context is not None:
+              while time.monotonic() < deadline:
+                  locs = page.locator(DOWNLOAD_SELECTOR)
+                  visible_items = []
+                  for idx in range(locs.count()):
+                      item = locs.nth(idx)
                       try:
-                          context.close()
+                          if item.is_visible(timeout=100) and not is_non_workspace_element(item):
+                              visible_items.append(item)
                       except Exception:
-                          pass
+                          continue
 
-          raise RuntimeError(
-              f"[Scene {scene_id}] Step A failed after {MAX_RETRIES + 1} attempts: {last_err}"
-          )
-
-
-      def generate_scene_video(browser, scene_id: str, motion_prompt: str, img_path: Path, clip_path: Path) -> None:
-          if clip_path.exists() and clip_path.stat().st_size >= 4096:
-              log(f"[Scene {scene_id}] Step B skipped; clip already exists at {clip_path}")
-              return
-
-          last_err: Exception | None = None
-          for attempt in range(1, MAX_RETRIES + 2):
-              context = None
-              page = None
-              try:
-                  log(f"[Scene {scene_id}] Step B (Image-to-Video) attempt {attempt}/{MAX_RETRIES + 1}")
-                  context = create_context(browser)
-                  page = context.new_page()
-
-                  navigate_to_tool(
-                      page,
-                      VIDEO_GEN_URL,
-                      VIDEO_GEN_FALLBACK_URL,
-                      "/app/image-to-video",
-                      'input[type="file"]',
-                  )
-
-                  file_input = page.locator('input[type="file"]').first
-                  file_input.wait_for(state="attached", timeout=30000)
-                  file_input.set_input_files(str(img_path.resolve()))
-                  log(f"[Scene {scene_id}] Uploaded {img_path} via input[type=\"file\"]")
-                  page.wait_for_timeout(3000)
-
-                  select_aspect_ratio_16_9(page, optional=True)
-
-                  textarea = page.locator("textarea").first
-                  textarea.wait_for(state="visible", timeout=20000)
-                  textarea.click()
-                  textarea.fill("")
-                  textarea.fill(motion_prompt)
-
-                  before_downloads = count_visible_workspace_downloads(page)
-                  gen_btn = find_workspace_generate_button(page)
-                  wait_deadline = time.monotonic() + 30.0
-                  while time.monotonic() < wait_deadline:
+                  if len(visible_items) > before_count:
+                      candidate = visible_items[-1]
                       try:
-                          if gen_btn.is_enabled(timeout=300):
+                          if candidate.is_enabled(timeout=200):
+                              target_btn = candidate
                               break
                       except Exception:
                           pass
-                      page.wait_for_timeout(500)
-
-                  gen_btn.scroll_into_view_if_needed(timeout=3000)
-                  gen_btn.click(timeout=10000)
-                  log(f"[Scene {scene_id}] Clicked Generate for video; waiting up to 240s...")
-
-                  raw_dl = wait_and_download(
-                      page,
-                      before_downloads,
-                      VIDEO_DOWNLOAD_TIMEOUT_MS,
-                      TMP_DIR / f"raw_vid_{scene_id}.bin",
-                  )
-                  ensure_valid_mp4(raw_dl, clip_path)
-                  log(f"[Scene {scene_id}] Saved clip -> {clip_path}")
-                  return
-              except (PlaywrightTimeoutError, PlaywrightError, RuntimeError, OSError) as exc:
-                  last_err = exc
-                  log(f"[Scene {scene_id}] Step B error on attempt {attempt}: {exc}")
-                  traceback.print_exc()
-                  if page is not None:
-                      capture_debug_screenshot(page, scene_id)
-                  if attempt <= MAX_RETRIES:
-                      log(f"[Scene {scene_id}] Retrying Step B in 5s...")
-                      time.sleep(5)
-              finally:
-                  if context is not None:
+                  elif before_count == 0 and len(visible_items) >= 1:
+                      candidate = visible_items[0]
                       try:
-                          context.close()
+                          if candidate.is_enabled(timeout=200):
+                              target_btn = candidate
+                              break
                       except Exception:
                           pass
 
-          raise RuntimeError(
-              f"[Scene {scene_id}] Step B failed after {MAX_RETRIES + 1} attempts: {last_err}"
-          )
+                  page.wait_for_timeout(1000)
+
+              if target_btn is None:
+                  raise PlaywrightTimeoutError(
+                      f"Timed out after {timeout_ms}ms waiting for Download button to appear."
+                  )
+
+              dest_raw.parent.mkdir(parents=True, exist_ok=True)
+              target_btn.scroll_into_view_if_needed(timeout=3000)
+              with page.expect_download(timeout=60000) as download_info:
+                  target_btn.click(timeout=10000)
+              download = download_info.value
+              suggested = download.suggested_filename or dest_raw.name
+              suffix = Path(suggested).suffix or dest_raw.suffix
+              saved_path = dest_raw.with_suffix(suffix)
+              download.save_as(str(saved_path))
+              log(f"Downloaded asset: {saved_path} (suggested: {suggested})")
+              return saved_path
 
 
-      def normalize_clip(clip_path: Path, norm_path: Path) -> None:
-          duration = probe_video_duration(clip_path)
-          pts_factor = 10.0 / duration
-          log(
-              f"Normalizing {clip_path.name}: raw duration={duration:.3f}s, "
-              f"pts_factor={pts_factor:.6f}"
-          )
-          vf = (
-              f"setpts={pts_factor:.8f}*(PTS-STARTPTS),"
-              f"scale=1920:1080:force_original_aspect_ratio=increase,"
-              f"crop=1920:1080,setsar=1,fps=30"
-          )
-          norm_path.parent.mkdir(parents=True, exist_ok=True)
-          run_cmd(
-              [
-                  "ffmpeg",
-                  "-y",
-                  "-hide_banner",
-                  "-loglevel",
-                  "error",
-                  "-i",
-                  str(clip_path),
-                  "-vf",
-                  vf,
-                  "-t",
-                  "10.0",
-                  "-an",
-                  "-c:v",
-                  "libx264",
-                  "-preset",
-                  "medium",
-                  "-crf",
-                  "18",
-                  "-pix_fmt",
-                  "yuv420p",
-                  "-r",
-                  "30",
-                  "-video_track_timescale",
-                  "90000",
-                  "-movflags",
-                  "+faststart",
-                  str(norm_path),
-              ]
-          )
+          def ensure_valid_png(raw_path: Path, target_png: Path) -> None:
+              if not raw_path.exists() or raw_path.stat().st_size < 1024:
+                  raise RuntimeError(f"Downloaded image file invalid or too small: {raw_path}")
+              with open(raw_path, "rb") as f:
+                  magic = f.read(8)
+              target_png.parent.mkdir(parents=True, exist_ok=True)
+              if magic == b"\x89PNG\r\n\x1a\n":
+                  shutil.move(str(raw_path), str(target_png))
+              else:
+                  run_cmd(
+                      [
+                          "ffmpeg",
+                          "-y",
+                          "-hide_banner",
+                          "-loglevel",
+                          "error",
+                          "-i",
+                          str(raw_path),
+                          "-frames:v",
+                          "1",
+                          str(target_png),
+                      ]
+                  )
+                  raw_path.unlink(missing_ok=True)
+              if not target_png.exists() or target_png.stat().st_size < 1024:
+                  raise RuntimeError(f"Failed to produce valid PNG at {target_png}")
 
 
-      def stitch_master_video(scene_ids: list[str], audio_file: Path | None) -> None:
-          normalized_paths: list[Path] = []
-          for sid in scene_ids:
-              clip_path = CLIPS_DIR / f"{sid}.mp4"
-              norm_path = NORMALIZED_DIR / f"{sid}.mp4"
-              if not clip_path.exists():
-                  raise FileNotFoundError(f"Missing generated clip for stitching: {clip_path}")
-              normalize_clip(clip_path, norm_path)
-              normalized_paths.append(norm_path)
-
-          concat_list_path = OUTPUT_DIR / "concat_list.txt"
-          concat_lines = []
-          for p in normalized_paths:
-              escaped = str(p.resolve()).replace("'", "'\\''")
-              concat_lines.append(f"file '{escaped}'")
-          concat_list_path.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
-
-          if audio_file is not None:
-              concat_silent = TMP_DIR / "concat_silent.mp4"
-              run_cmd(
-                  [
-                      "ffmpeg",
-                      "-y",
-                      "-hide_banner",
-                      "-loglevel",
-                      "error",
-                      "-f",
-                      "concat",
-                      "-safe",
-                      "0",
-                      "-i",
-                      str(concat_list_path),
-                      "-c",
-                      "copy",
-                      "-movflags",
-                      "+faststart",
-                      str(concat_silent),
-                  ]
-              )
-              run_cmd(
-                  [
-                      "ffmpeg",
-                      "-y",
-                      "-hide_banner",
-                      "-loglevel",
-                      "error",
-                      "-i",
-                      str(concat_silent),
-                      "-i",
-                      str(audio_file),
-                      "-map",
-                      "0:v:0",
-                      "-map",
-                      "1:a:0",
-                      "-c:v",
-                      "copy",
-                      "-c:a",
-                      "aac",
-                      "-b:a",
-                      "192k",
-                      "-shortest",
-                      "-movflags",
-                      "+faststart",
-                      str(MASTER_VIDEO),
-                  ]
-              )
-              concat_silent.unlink(missing_ok=True)
-          else:
-              run_cmd(
-                  [
-                      "ffmpeg",
-                      "-y",
-                      "-hide_banner",
-                      "-loglevel",
-                      "error",
-                      "-f",
-                      "concat",
-                      "-safe",
-                      "0",
-                      "-i",
-                      str(concat_list_path),
-                      "-c",
-                      "copy",
-                      "-movflags",
-                      "+faststart",
-                      str(MASTER_VIDEO),
-                  ]
-              )
-
-          if not MASTER_VIDEO.exists() or MASTER_VIDEO.stat().st_size < 4096:
-              raise RuntimeError(f"Master video missing or empty: {MASTER_VIDEO}")
-          master_dur = probe_video_duration(MASTER_VIDEO)
-          log(
-              f"Master video ready at {MASTER_VIDEO} "
-              f"(duration={master_dur:.2f}s, size={MASTER_VIDEO.stat().st_size} bytes)"
-          )
+          def probe_video_duration(video_path: Path) -> float:
+              for entry_flag, stream_args in [
+                  ("format=duration", []),
+                  ("stream=duration", ["-select_streams", "v:0"]),
+              ]:
+                  res = subprocess.run(
+                      [
+                          "ffprobe",
+                          "-v",
+                          "error",
+                          *stream_args,
+                          "-show_entries",
+                          entry_flag,
+                          "-of",
+                          "default=noprint_wrappers=1:nokey=1",
+                          str(video_path),
+                      ],
+                      capture_output=True,
+                      text=True,
+                      check=False,
+                  )
+                  lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+                  if lines and lines[0].upper() != "N/A":
+                      try:
+                          dur = float(lines[0])
+                          if dur > 0.1:
+                              return dur
+                      except ValueError:
+                          pass
+              raise RuntimeError(f"Could not probe valid duration for video: {video_path}")
 
 
-      def main() -> None:
-          for d in (OUTPUT_DIR, IMAGES_DIR, CLIPS_DIR, NORMALIZED_DIR, TMP_DIR):
-              d.mkdir(parents=True, exist_ok=True)
+          def ensure_valid_mp4(raw_path: Path, target_mp4: Path) -> None:
+              if not raw_path.exists() or raw_path.stat().st_size < 4096:
+                  raise RuntimeError(f"Downloaded video file invalid or too small: {raw_path}")
+              _ = probe_video_duration(raw_path)
+              target_mp4.parent.mkdir(parents=True, exist_ok=True)
+              if raw_path.suffix.lower() == ".mp4":
+                  shutil.move(str(raw_path), str(target_mp4))
+              else:
+                  run_cmd(
+                      [
+                          "ffmpeg",
+                          "-y",
+                          "-hide_banner",
+                          "-loglevel",
+                          "error",
+                          "-i",
+                          str(raw_path),
+                          "-c:v",
+                          "libx264",
+                          "-pix_fmt",
+                          "yuv420p",
+                          "-an",
+                          str(target_mp4),
+                      ]
+                  )
+                  raw_path.unlink(missing_ok=True)
+              if not target_mp4.exists() or target_mp4.stat().st_size < 4096:
+                  raise RuntimeError(f"Failed to produce valid MP4 at {target_mp4}")
 
-          prompt_file, audio_file = discover_inputs()
-          raw_text = extract_text_from_file(prompt_file)
-          scenes = parse_scenes(raw_text)
 
-          with sync_playwright() as p:
-              browser = p.chromium.launch(
-                  headless=True,
-                  args=[
-                      "--no-sandbox",
-                      "--disable-dev-shm-usage",
-                      "--disable-blink-features=AutomationControlled",
-                  ],
-              )
+          def capture_debug_screenshot(page, scene_id: str) -> None:
               try:
-                  for scene in scenes:
-                      sid = scene["id"]
-                      img_path = IMAGES_DIR / f"{sid}.png"
-                      clip_path = CLIPS_DIR / f"{sid}.mp4"
-                      generate_scene_image(browser, sid, scene["image_prompt"], img_path)
-                      time.sleep(2)
-                      generate_scene_video(browser, sid, scene["motion_prompt"], img_path, clip_path)
-                      time.sleep(2)
-              finally:
-                  browser.close()
-
-          stitch_master_video([s["id"] for s in scenes], audio_file)
-          shutil.rmtree(TMP_DIR, ignore_errors=True)
-          log("Pipeline completed successfully.")
+                  debug_path = OUTPUT_DIR / f"debug_{scene_id}.png"
+                  page.screenshot(path=str(debug_path), full_page=True)
+                  log(f"Saved debug screenshot: {debug_path}")
+              except Exception as exc:
+                  log(f"Warning: failed to save debug screenshot for {scene_id}: {exc}")
 
 
-      if __name__ == "__main__":
-          main()
-      EOF
+          def generate_scene_image(browser, scene_id: str, image_prompt: str, img_path: Path) -> None:
+              if img_path.exists() and img_path.stat().st_size >= 1024:
+                  log(f"[Scene {scene_id}] Step A skipped; image already exists at {img_path}")
+                  return
 
-  - name: Upload video production artifacts
-    if: always()
-    uses: actions/upload-artifact@v4
-    with:
-      name: core-to-grid-video-artifacts
-      path: |
-        output/CoreToGrid_Master_16x9.mp4
-        output/images/*.png
-        output/clips/*.mp4
-      retention-days: 30
+              last_err: Exception | None = None
+              for attempt in range(1, MAX_RETRIES + 2):
+                  context = None
+                  page = None
+                  try:
+                      log(f"[Scene {scene_id}] Step A (Image Gen) attempt {attempt}/{MAX_RETRIES + 1}")
+                      context = create_context(browser)
+                      page = context.new_page()
+
+                      navigate_to_tool(
+                          page,
+                          IMAGE_GEN_URL,
+                          IMAGE_GEN_FALLBACK_URL,
+                          "/app/text-to-image",
+                          "textarea",
+                      )
+                      select_vheer_quality(page)
+                      select_aspect_ratio_16_9(page, optional=False)
+
+                      textarea = page.locator("textarea").first
+                      textarea.wait_for(state="visible", timeout=20000)
+                      textarea.click()
+                      textarea.fill("")
+                      textarea.fill(image_prompt)
+
+                      before_downloads = count_visible_workspace_downloads(page)
+                      gen_btn = find_workspace_generate_button(page)
+                      gen_btn.scroll_into_view_if_needed(timeout=3000)
+                      gen_btn.click(timeout=10000)
+                      log(f"[Scene {scene_id}] Clicked Generate for image; waiting up to 150s...")
+
+                      raw_dl = wait_and_download(
+                          page,
+                          before_downloads,
+                          IMAGE_DOWNLOAD_TIMEOUT_MS,
+                          TMP_DIR / f"raw_img_{scene_id}.bin",
+                      )
+                      ensure_valid_png(raw_dl, img_path)
+                      log(f"[Scene {scene_id}] Saved image -> {img_path}")
+                      return
+                  except (PlaywrightTimeoutError, PlaywrightError, RuntimeError, OSError) as exc:
+                      last_err = exc
+                      log(f"[Scene {scene_id}] Step A error on attempt {attempt}: {exc}")
+                      traceback.print_exc()
+                      if page is not None:
+                          capture_debug_screenshot(page, scene_id)
+                      if attempt <= MAX_RETRIES:
+                          log(f"[Scene {scene_id}] Retrying Step A in 5s...")
+                          time.sleep(5)
+                  finally:
+                      if context is not None:
+                          try:
+                              context.close()
+                          except Exception:
+                              pass
+
+              raise RuntimeError(
+                  f"[Scene {scene_id}] Step A failed after {MAX_RETRIES + 1} attempts: {last_err}"
+              )
+
+
+          def generate_scene_video(browser, scene_id: str, motion_prompt: str, img_path: Path, clip_path: Path) -> None:
+              if clip_path.exists() and clip_path.stat().st_size >= 4096:
+                  log(f"[Scene {scene_id}] Step B skipped; clip already exists at {clip_path}")
+                  return
+
+              last_err: Exception | None = None
+              for attempt in range(1, MAX_RETRIES + 2):
+                  context = None
+                  page = None
+                  try:
+                      log(f"[Scene {scene_id}] Step B (Image-to-Video) attempt {attempt}/{MAX_RETRIES + 1}")
+                      context = create_context(browser)
+                      page = context.new_page()
+
+                      navigate_to_tool(
+                          page,
+                          VIDEO_GEN_URL,
+                          VIDEO_GEN_FALLBACK_URL,
+                          "/app/image-to-video",
+                          'input[type="file"]',
+                      )
+
+                      file_input = page.locator('input[type="file"]').first
+                      file_input.wait_for(state="attached", timeout=30000)
+                      file_input.set_input_files(str(img_path.resolve()))
+                      log(f"[Scene {scene_id}] Uploaded {img_path} via input[type=\"file\"]")
+                      page.wait_for_timeout(3000)
+
+                      select_aspect_ratio_16_9(page, optional=True)
+
+                      textarea = page.locator("textarea").first
+                      textarea.wait_for(state="visible", timeout=20000)
+                      textarea.click()
+                      textarea.fill("")
+                      textarea.fill(motion_prompt)
+
+                      before_downloads = count_visible_workspace_downloads(page)
+                      gen_btn = find_workspace_generate_button(page)
+                      wait_deadline = time.monotonic() + 30.0
+                      while time.monotonic() < wait_deadline:
+                          try:
+                              if gen_btn.is_enabled(timeout=300):
+                                  break
+                          except Exception:
+                              pass
+                          page.wait_for_timeout(500)
+
+                      gen_btn.scroll_into_view_if_needed(timeout=3000)
+                      gen_btn.click(timeout=10000)
+                      log(f"[Scene {scene_id}] Clicked Generate for video; waiting up to 240s...")
+
+                      raw_dl = wait_and_download(
+                          page,
+                          before_downloads,
+                          VIDEO_DOWNLOAD_TIMEOUT_MS,
+                          TMP_DIR / f"raw_vid_{scene_id}.bin",
+                      )
+                      ensure_valid_mp4(raw_dl, clip_path)
+                      log(f"[Scene {scene_id}] Saved clip -> {clip_path}")
+                      return
+                  except (PlaywrightTimeoutError, PlaywrightError, RuntimeError, OSError) as exc:
+                      last_err = exc
+                      log(f"[Scene {scene_id}] Step B error on attempt {attempt}: {exc}")
+                      traceback.print_exc()
+                      if page is not None:
+                          capture_debug_screenshot(page, scene_id)
+                      if attempt <= MAX_RETRIES:
+                          log(f"[Scene {scene_id}] Retrying Step B in 5s...")
+                          time.sleep(5)
+                  finally:
+                      if context is not None:
+                          try:
+                              context.close()
+                          except Exception:
+                              pass
+
+              raise RuntimeError(
+                  f"[Scene {scene_id}] Step B failed after {MAX_RETRIES + 1} attempts: {last_err}"
+              )
+
+
+          def normalize_clip(clip_path: Path, norm_path: Path) -> None:
+              duration = probe_video_duration(clip_path)
+              pts_factor = 10.0 / duration
+              log(
+                  f"Normalizing {clip_path.name}: raw duration={duration:.3f}s, "
+                  f"pts_factor={pts_factor:.6f}"
+              )
+              vf = (
+                  f"setpts={pts_factor:.8f}*(PTS-STARTPTS),"
+                  f"scale=1920:1080:force_original_aspect_ratio=increase,"
+                  f"crop=1920:1080,setsar=1,fps=30"
+              )
+              norm_path.parent.mkdir(parents=True, exist_ok=True)
+              run_cmd(
+                  [
+                      "ffmpeg",
+                      "-y",
+                      "-hide_banner",
+                      "-loglevel",
+                      "error",
+                      "-i",
+                      str(clip_path),
+                      "-vf",
+                      vf,
+                      "-t",
+                      "10.0",
+                      "-an",
+                      "-c:v",
+                      "libx264",
+                      "-preset",
+                      "medium",
+                      "-crf",
+                      "18",
+                      "-pix_fmt",
+                      "yuv420p",
+                      "-r",
+                      "30",
+                      "-video_track_timescale",
+                      "90000",
+                      "-movflags",
+                      "+faststart",
+                      str(norm_path),
+                  ]
+              )
+
+
+          def stitch_master_video(scene_ids: list[str], audio_file: Path | None) -> None:
+              normalized_paths: list[Path] = []
+              for sid in scene_ids:
+                  clip_path = CLIPS_DIR / f"{sid}.mp4"
+                  norm_path = NORMALIZED_DIR / f"{sid}.mp4"
+                  if not clip_path.exists():
+                      raise FileNotFoundError(f"Missing generated clip for stitching: {clip_path}")
+                  normalize_clip(clip_path, norm_path)
+                  normalized_paths.append(norm_path)
+
+              concat_list_path = OUTPUT_DIR / "concat_list.txt"
+              concat_lines = []
+              for p in normalized_paths:
+                  escaped = str(p.resolve()).replace("'", "'\\''")
+                  concat_lines.append(f"file '{escaped}'")
+              concat_list_path.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
+
+              if audio_file is not None:
+                  concat_silent = TMP_DIR / "concat_silent.mp4"
+                  run_cmd(
+                      [
+                          "ffmpeg",
+                          "-y",
+                          "-hide_banner",
+                          "-loglevel",
+                          "error",
+                          "-f",
+                          "concat",
+                          "-safe",
+                          "0",
+                          "-i",
+                          str(concat_list_path),
+                          "-c",
+                          "copy",
+                          "-movflags",
+                          "+faststart",
+                          str(concat_silent),
+                      ]
+                  )
+                  run_cmd(
+                      [
+                          "ffmpeg",
+                          "-y",
+                          "-hide_banner",
+                          "-loglevel",
+                          "error",
+                          "-i",
+                          str(concat_silent),
+                          "-i",
+                          str(audio_file),
+                          "-map",
+                          "0:v:0",
+                          "-map",
+                          "1:a:0",
+                          "-c:v",
+                          "copy",
+                          "-c:a",
+                          "aac",
+                          "-b:a",
+                          "192k",
+                          "-shortest",
+                          "-movflags",
+                          "+faststart",
+                          str(MASTER_VIDEO),
+                      ]
+                  )
+                  concat_silent.unlink(missing_ok=True)
+              else:
+                  run_cmd(
+                      [
+                          "ffmpeg",
+                          "-y",
+                          "-hide_banner",
+                          "-loglevel",
+                          "error",
+                          "-f",
+                          "concat",
+                          "-safe",
+                          "0",
+                          "-i",
+                          str(concat_list_path),
+                          "-c",
+                          "copy",
+                          "-movflags",
+                          "+faststart",
+                          str(MASTER_VIDEO),
+                      ]
+                  )
+
+              if not MASTER_VIDEO.exists() or MASTER_VIDEO.stat().st_size < 4096:
+                  raise RuntimeError(f"Master video missing or empty: {MASTER_VIDEO}")
+              master_dur = probe_video_duration(MASTER_VIDEO)
+              log(
+                  f"Master video ready at {MASTER_VIDEO} "
+                  f"(duration={master_dur:.2f}s, size={MASTER_VIDEO.stat().st_size} bytes)"
+              )
+
+
+          def main() -> None:
+              for d in (OUTPUT_DIR, IMAGES_DIR, CLIPS_DIR, NORMALIZED_DIR, TMP_DIR):
+                  d.mkdir(parents=True, exist_ok=True)
+
+              prompt_file, audio_file = discover_inputs()
+              raw_text = extract_text_from_file(prompt_file)
+              scenes = parse_scenes(raw_text)
+
+              with sync_playwright() as p:
+                  browser = p.chromium.launch(
+                      headless=True,
+                      args=[
+                          "--no-sandbox",
+                          "--disable-dev-shm-usage",
+                          "--disable-blink-features=AutomationControlled",
+                      ],
+                  )
+                  try:
+                      for scene in scenes:
+                          sid = scene["id"]
+                          img_path = IMAGES_DIR / f"{sid}.png"
+                          clip_path = CLIPS_DIR / f"{sid}.mp4"
+                          generate_scene_image(browser, sid, scene["image_prompt"], img_path)
+                          time.sleep(2)
+                          generate_scene_video(browser, sid, scene["motion_prompt"], img_path, clip_path)
+                          time.sleep(2)
+                  finally:
+                      browser.close()
+
+              stitch_master_video([s["id"] for s in scenes], audio_file)
+              shutil.rmtree(TMP_DIR, ignore_errors=True)
+              log("Pipeline completed successfully.")
+
+
+          if __name__ == "__main__":
+              main()
+          EOF
+
+      - name: Upload video production artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-to-grid-video-artifacts
+          path: |
+            output/CoreToGrid_Master_16x9.mp4
+            output/images/*.png
+            output/clips/*.mp4
+          retention-days: 30
