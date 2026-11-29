@@ -71,10 +71,8 @@ jobs:
               "no text, no letters, no watermark."
           )
 
-          IMAGE_GEN_URL = "https://vheer.com/ai-text-to-image"
-          IMAGE_GEN_FALLBACK_URL = "https://vheer.com/app/text-to-image"
-          VIDEO_GEN_URL = "https://vheer.com/ai-image-to-video"
-          VIDEO_GEN_FALLBACK_URL = "https://vheer.com/app/image-to-video"
+          IMAGE_GEN_URL = "https://vheer.com/app/text-to-image"
+          VIDEO_GEN_URL = "https://vheer.com/app/image-to-video"
 
           IMAGE_DOWNLOAD_TIMEOUT_MS = 150000
           VIDEO_DOWNLOAD_TIMEOUT_MS = 240000
@@ -305,7 +303,7 @@ jobs:
               try:
                   return bool(
                       locator.evaluate(
-                          "el => !!el.closest('nav, footer, a[href]')"
+                          "el => !!el.closest('footer, a[href]')"
                       )
                   )
               except Exception:
@@ -332,50 +330,29 @@ jobs:
                       pass
 
 
-          def navigate_to_tool(
-              page,
-              primary_url: str,
-              fallback_url: str,
-              app_path_fragment: str,
-              ready_selector: str,
-          ) -> None:
-              log(f"Navigating to {primary_url}")
-              page.goto(primary_url, wait_until="domcontentloaded", timeout=60000)
+          def close_open_popovers(page) -> None:
               try:
-                  page.locator(ready_selector).first.wait_for(state="attached", timeout=6000)
-                  dismiss_overlays(page)
-                  return
-              except PlaywrightTimeoutError:
+                  pop = page.locator(
+                      '[role="listbox"], [role="menu"], [role="dialog"], '
+                      '[data-radix-popper-content-wrapper], [data-state="open"]'
+                  )
+                  for idx in range(pop.count()):
+                      if pop.nth(idx).is_visible(timeout=150):
+                          page.keyboard.press("Escape")
+                          page.wait_for_timeout(250)
+                          break
+              except Exception:
                   pass
 
-              dismiss_overlays(page)
-              cta_selectors = [
-                  f'a[href*="{app_path_fragment}"]',
-                  'a:has-text("Start Creating")',
-                  'button:has-text("Start Creating")',
-                  'a:has-text("Generate Image")',
-                  'a:has-text("Generate Video")',
-                  'a:has-text("Try Now")',
-                  'a:has-text("Create Free")',
-              ]
-              for sel in cta_selectors:
-                  try:
-                      cta = page.locator(sel).first
-                      if cta.is_visible(timeout=500):
-                          log(f"Clicking CTA '{sel}' to reach workspace")
-                          cta.click(timeout=5000)
-                          page.locator(ready_selector).first.wait_for(
-                              state="attached", timeout=12000
-                          )
-                          dismiss_overlays(page)
-                          return
-                  except Exception:
-                      pass
 
-              log(f"Direct fallback navigation to {fallback_url}")
-              page.goto(fallback_url, wait_until="domcontentloaded", timeout=60000)
-              page.locator(ready_selector).first.wait_for(state="attached", timeout=30000)
+          def navigate_to_workspace(page, url: str, ready_selector: str, wait_visible: bool) -> None:
+              log(f"Navigating directly to {url}")
+              page.goto(url, wait_until="domcontentloaded", timeout=60000)
+              state = "visible" if wait_visible else "attached"
+              page.locator(ready_selector).first.wait_for(state=state, timeout=30000)
+              page.wait_for_timeout(1500)
               dismiss_overlays(page)
+              log(f"Workspace ready at {page.url}")
 
 
           def try_select_native(page, option_regex: re.Pattern) -> bool:
@@ -471,7 +448,7 @@ jobs:
                       if not trig.is_visible(timeout=250) or is_non_workspace_element(trig):
                           continue
                       trig_text = " ".join((trig.inner_text() or "").split())
-                      if len(trig_text) > 100:
+                      if len(trig_text) > 100 or "·" in trig_text:
                           continue
                       trig.scroll_into_view_if_needed(timeout=1500)
                       trig.click(timeout=3000)
@@ -485,6 +462,8 @@ jobs:
                       ]
                       if click_visible_workspace_item(page, contains_re, popover_scope):
                           log("Selected 'Vheer Quality' from model dropdown.")
+                          page.wait_for_timeout(300)
+                          close_open_popovers(page)
                           return
 
                       after_pills = page.locator(
@@ -497,21 +476,19 @@ jobs:
                                   if opt.is_visible(timeout=200) and not is_non_workspace_element(opt):
                                       opt.click(timeout=3000)
                                       page.wait_for_timeout(300)
+                                      close_open_popovers(page)
                                       log("Selected 'Vheer Quality' option after opening selector.")
                                       return
                               except Exception:
                                   continue
 
-                      try:
-                          page.keyboard.press("Escape")
-                          page.wait_for_timeout(200)
-                      except Exception:
-                          pass
+                      close_open_popovers(page)
                   except Exception:
                       continue
 
               if click_visible_workspace_item(page, exact_re):
                   log("Selected 'Vheer Quality' via direct workspace button.")
+                  close_open_popovers(page)
                   return
 
               active_markers = page.locator("button, [role='combobox'], span, div").filter(
@@ -529,62 +506,199 @@ jobs:
               raise RuntimeError("Could not locate or select 'Vheer Quality' model.")
 
 
-          def select_aspect_ratio_16_9(page, optional: bool = False) -> bool:
+          def click_16_9_option(page) -> bool:
               exact_16_9_re = re.compile(r"^\s*16\s*:\s*9(?:\s*\(.*\))?\s*$", re.I)
+              contains_16_9_re = re.compile(r"(?:^|\b)16\s*:\s*9(?:\b|$)", re.I)
+
+              for attr_sel in [
+                  '[data-value*="16:9"]',
+                  '[aria-label*="16:9"]',
+                  '[title*="16:9"]',
+              ]:
+                  locs = page.locator(attr_sel)
+                  for idx in range(locs.count()):
+                      el = locs.nth(idx)
+                      try:
+                          if el.is_visible(timeout=200) and not is_non_workspace_element(el):
+                              el.scroll_into_view_if_needed(timeout=1500)
+                              el.click(timeout=3000)
+                              page.wait_for_timeout(300)
+                              return True
+                      except Exception:
+                          pass
+
+              scopes = [
+                  page.locator(
+                      '[role="listbox"], [role="menu"], [role="dialog"], '
+                      '[data-radix-popper-content-wrapper], [data-state="open"]'
+                  ),
+                  page.locator("body"),
+              ]
+              selectors = (
+                  '[role="option"], [role="menuitem"], [role="radio"], '
+                  '[role="tab"], button, [role="button"], li, label, div, span'
+              )
+
+              for regex in (exact_16_9_re, contains_16_9_re):
+                  for scope in scopes:
+                      try:
+                          scount = scope.count()
+                      except Exception:
+                          continue
+                      for sidx in range(scount):
+                          sub = scope.nth(sidx)
+                          try:
+                              if not sub.is_visible(timeout=200):
+                                  continue
+                          except Exception:
+                              continue
+                          cands = sub.locator(selectors).filter(has_text=regex)
+                          for cidx in range(cands.count() - 1, -1, -1):
+                              cand = cands.nth(cidx)
+                              try:
+                                  if not cand.is_visible(timeout=200) or is_non_workspace_element(cand):
+                                      continue
+                                  txt = " ".join((cand.inner_text() or "").split())
+                                  if not txt or len(txt) > 50 or "·" in txt:
+                                      continue
+                                  if re.search(r"\b1\s*:\s*1\b|\b9\s*:\s*16\b|\b4\s*:\s*3\b", txt):
+                                      continue
+                                  cand.scroll_into_view_if_needed(timeout=1500)
+                                  try:
+                                      cand.click(timeout=3000)
+                                  except Exception:
+                                      cand.click(timeout=3000, force=True)
+                                  page.wait_for_timeout(300)
+                                  return True
+                              except Exception:
+                                  continue
+              return False
+
+
+          def log_aspect_ratio_diagnostics(page) -> None:
+              try:
+                  info = page.evaluate(
+                      """() => {
+                          const els = Array.from(document.querySelectorAll('button, select, [role="combobox"], [role="button"], div, span'));
+                          const out = [];
+                          for (const el of els) {
+                              if (el.closest('footer, a[href]')) continue;
+                              const rect = el.getBoundingClientRect();
+                              if (rect.width === 0 || rect.height === 0) continue;
+                              const txt = (el.innerText || '').trim().replace(/\\s+/g, ' ');
+                              if (!txt || txt.length > 60) continue;
+                              if (/aspect|ratio|1:1|16:9|9:16|4:3|auto|model|vheer/i.test(txt)) {
+                                  out.push(`${el.tagName.toLowerCase()}[role=${el.getAttribute('role') || ''}]: "${txt}"`);
+                              }
+                          }
+                          return Array.from(new Set(out)).slice(0, 35);
+                      }"""
+                  )
+                  log(f"Aspect Ratio DOM candidates: {info}")
+              except Exception as exc:
+                  log(f"Could not inspect DOM candidates: {exc}")
+
+
+          def select_aspect_ratio_16_9(page, optional: bool = False) -> bool:
+              close_open_popovers(page)
               contains_16_9_re = re.compile(r"(?:^|\b)16\s*:\s*9(?:\b|$)", re.I)
 
               if try_select_native(page, contains_16_9_re):
                   log("Selected '16:9' aspect ratio via native select.")
                   return True
 
-              direct_pills = page.locator(
-                  'button, [role="radio"], [role="option"], [role="tab"], [role="button"], label'
-              ).filter(has_text=exact_16_9_re)
-              for idx in range(direct_pills.count()):
-                  pill = direct_pills.nth(idx)
+              if click_16_9_option(page):
+                  log("Selected '16:9' aspect ratio directly.")
+                  return True
+
+              candidate_locs = []
+
+              try:
+                  aspect_labels = page.locator("label, div, span, p, h2, h3, h4").filter(
+                      has_text=re.compile(r"^\s*Aspect\s*Ratio\s*$", re.I)
+                  )
+                  for idx in range(aspect_labels.count()):
+                      lbl = aspect_labels.nth(idx)
+                      if not lbl.is_visible(timeout=200) or is_non_workspace_element(lbl):
+                          continue
+                      for ancestor_xpath in ("xpath=..", "xpath=../.."):
+                          box = lbl.locator(ancestor_xpath)
+                          children = box.locator('button, [role="combobox"], [role="button"], [tabindex], div, span')
+                          for cidx in range(children.count()):
+                              ch = children.nth(cidx)
+                              try:
+                                  if not ch.is_visible(timeout=150) or is_non_workspace_element(ch):
+                                      continue
+                                  txt = " ".join((ch.inner_text() or "").split())
+                                  if txt and len(txt) <= 40 and not re.fullmatch(r"Aspect\s*Ratio", txt, re.I):
+                                      candidate_locs.append((f"near-AspectRatio:{txt}", ch))
+                              except Exception:
+                                  continue
+              except Exception:
+                  pass
+
+              short_ratio_re = re.compile(r"^\s*(?:1:1|9:16|4:3|3:2|2:3|4:5|Auto|Aspect\s*Ratio)\s*$", re.I)
+              for sel in (
+                  'button, [role="combobox"], [role="button"]',
+                  'div, span',
+              ):
+                  locs = page.locator(sel).filter(has_text=short_ratio_re)
+                  for idx in range(locs.count()):
+                      el = locs.nth(idx)
+                      try:
+                          if el.is_visible(timeout=150) and not is_non_workspace_element(el):
+                              txt = " ".join((el.inner_text() or "").split())
+                              candidate_locs.append((f"short:{txt}", el))
+                      except Exception:
+                          continue
+
+              broad_ratio_re = re.compile(r"1:1|9:16|4:3|Aspect|Ratio|Size|Auto", re.I)
+              broad_locs = page.locator('button, [role="combobox"], [role="button"]').filter(
+                  has_text=broad_ratio_re
+              )
+              for idx in range(broad_locs.count()):
+                  el = broad_locs.nth(idx)
                   try:
-                      if pill.is_visible(timeout=250) and not is_non_workspace_element(pill):
-                          pill.scroll_into_view_if_needed(timeout=1500)
-                          pill.click(timeout=3000)
-                          page.wait_for_timeout(300)
-                          log("Selected '16:9' aspect ratio directly.")
-                          return True
+                      if el.is_visible(timeout=150) and not is_non_workspace_element(el):
+                          txt = " ".join((el.inner_text() or "").split())
+                          if len(txt) <= 80 and "·" not in txt:
+                              candidate_locs.append((f"broad:{txt}", el))
                   except Exception:
                       continue
 
-              ratio_trigger_re = re.compile(r"1:1|9:16|4:3|Aspect|Ratio|Size|Auto", re.I)
-              triggers = page.locator('button, [role="combobox"], [role="button"]').filter(
-                  has_text=ratio_trigger_re
-              )
-              for idx in range(triggers.count()):
-                  trig = triggers.nth(idx)
+              seen_boxes = set()
+              for label_name, trig in candidate_locs:
                   try:
-                      if not trig.is_visible(timeout=250) or is_non_workspace_element(trig):
+                      bb = trig.bounding_box()
+                      if not bb or bb["width"] < 5 or bb["height"] < 5:
                           continue
-                      trig_text = " ".join((trig.inner_text() or "").split())
-                      if len(trig_text) > 80:
+                      key = (round(bb["x"], 1), round(bb["y"], 1), round(bb["width"], 1), round(bb["height"], 1))
+                      if key in seen_boxes:
                           continue
+                      seen_boxes.add(key)
+
                       trig.scroll_into_view_if_needed(timeout=1500)
-                      trig.click(timeout=3000)
-                      page.wait_for_timeout(450)
-                      if click_visible_workspace_item(page, exact_16_9_re):
-                          log(f"Selected '16:9' from dropdown triggered by '{trig_text}'.")
-                          return True
-                      if click_visible_workspace_item(page, contains_16_9_re):
-                          log(f"Selected '16:9' option from dropdown triggered by '{trig_text}'.")
-                          return True
                       try:
-                          page.keyboard.press("Escape")
-                          page.wait_for_timeout(200)
+                          trig.click(timeout=3000)
                       except Exception:
-                          pass
-                  except Exception:
+                          trig.click(timeout=3000, force=True)
+                      page.wait_for_timeout(600)
+
+                      if click_16_9_option(page):
+                          log(f"Selected '16:9' from trigger '{label_name}'.")
+                          close_open_popovers(page)
+                          return True
+
+                      close_open_popovers(page)
+                  except Exception as exc:
+                      log(f"Trigger '{label_name}' attempt failed: {exc}")
                       continue
 
               if optional:
                   log("16:9 aspect ratio control not available on video page; using page default.")
                   return False
 
+              log_aspect_ratio_diagnostics(page)
               raise RuntimeError("Could not locate or select '16:9' aspect ratio.")
 
 
@@ -800,12 +914,11 @@ jobs:
                       context = create_context(browser)
                       page = context.new_page()
 
-                      navigate_to_tool(
+                      navigate_to_workspace(
                           page,
                           IMAGE_GEN_URL,
-                          IMAGE_GEN_FALLBACK_URL,
-                          "/app/text-to-image",
                           "textarea",
+                          wait_visible=True,
                       )
                       select_vheer_quality(page)
                       select_aspect_ratio_16_9(page, optional=False)
@@ -866,12 +979,11 @@ jobs:
                       context = create_context(browser)
                       page = context.new_page()
 
-                      navigate_to_tool(
+                      navigate_to_workspace(
                           page,
                           VIDEO_GEN_URL,
-                          VIDEO_GEN_FALLBACK_URL,
-                          "/app/image-to-video",
                           'input[type="file"]',
+                          wait_visible=False,
                       )
 
                       file_input = page.locator('input[type="file"]').first
@@ -1124,4 +1236,5 @@ jobs:
             output/CoreToGrid_Master_16x9.mp4
             output/images/*.png
             output/clips/*.mp4
+            output/debug_*.png
           retention-days: 30
