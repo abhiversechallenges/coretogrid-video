@@ -5,6 +5,16 @@ on:
     paths:
       - 'input/**'
   workflow_dispatch:
+    inputs:
+      resume_previous:
+        description: 'Resume using saved images and clips from previous runs'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   build-master-video:
@@ -27,6 +37,88 @@ jobs:
           pip install pypdf playwright
           playwright install chromium
           playwright install-deps chromium
+
+      - name: Restore saved images and clips from previous runs
+        if: ${{ inputs.resume_previous != false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p output
+          python - << 'RESTORE_EOF'
+          import json
+          import os
+          import shutil
+          import subprocess
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          current_run = str(os.environ.get("GITHUB_RUN_ID", ""))
+
+          res = subprocess.run(
+              [
+                  "gh",
+                  "api",
+                  f"repos/{repo}/actions/artifacts?name=core-to-grid-video-artifacts&per_page=20",
+              ],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          if res.returncode != 0:
+              print(f"[restore] Could not query previous artifacts: {res.stderr.strip()}")
+          else:
+              data = json.loads(res.stdout or "{}")
+              artifacts = [
+                  a
+                  for a in data.get("artifacts", [])
+                  if not a.get("expired", False)
+                  and str(a.get("workflow_run", {}).get("id", "")) != current_run
+              ]
+              if not artifacts:
+                  print("[restore] No previous non-expired artifacts found; starting fresh.")
+              else:
+                  artifacts.sort(key=lambda a: a.get("created_at", ""))
+                  for art in artifacts[-3:]:
+                      run_id = str(art["workflow_run"]["id"])
+                      tmp_dir = Path("output/_restore_tmp")
+                      shutil.rmtree(tmp_dir, ignore_errors=True)
+                      tmp_dir.mkdir(parents=True, exist_ok=True)
+                      print(f"[restore] Downloading artifact from run {run_id}...")
+                      dl = subprocess.run(
+                          [
+                              "gh",
+                              "run",
+                              "download",
+                              run_id,
+                              "-n",
+                              "core-to-grid-video-artifacts",
+                              "-D",
+                              str(tmp_dir),
+                          ],
+                          capture_output=True,
+                          text=True,
+                          check=False,
+                      )
+                      if dl.returncode != 0:
+                          print(f"[restore] Skipping run {run_id}: {dl.stderr.strip()}")
+                          shutil.rmtree(tmp_dir, ignore_errors=True)
+                          continue
+
+                      base = tmp_dir / "output" if (tmp_dir / "output").exists() else tmp_dir
+                      for sub in ("images", "clips"):
+                          src_sub = base / sub
+                          dst_sub = Path("output") / sub
+                          if src_sub.exists():
+                              dst_sub.mkdir(parents=True, exist_ok=True)
+                              for item in src_sub.iterdir():
+                                  if item.is_file() and item.stat().st_size > 1024:
+                                      shutil.copy2(str(item), str(dst_sub / item.name))
+                      shutil.rmtree(tmp_dir, ignore_errors=True)
+
+                  imgs = sorted(Path("output/images").glob("*.png")) if Path("output/images").exists() else []
+                  clips = sorted(Path("output/clips").glob("*.mp4")) if Path("output/clips").exists() else []
+                  print(f"[restore] Restored {len(imgs)} images and {len(clips)} clips.")
+          RESTORE_EOF
 
       - name: Run documentary video production pipeline
         run: |
@@ -74,8 +166,8 @@ jobs:
           IMAGE_GEN_URL = "https://vheer.com/app/text-to-image"
           VIDEO_GEN_URL = "https://vheer.com/app/image-to-video"
 
-          IMAGE_DOWNLOAD_TIMEOUT_MS = 150000
-          VIDEO_DOWNLOAD_TIMEOUT_MS = 240000
+          IMAGE_DOWNLOAD_TIMEOUT_MS = 210000
+          VIDEO_DOWNLOAD_TIMEOUT_MS = 300000
           MAX_RETRIES = 2
 
           DOWNLOAD_SELECTOR = (
@@ -299,6 +391,17 @@ jobs:
               return context
 
 
+          def attach_error_listeners(page, scene_id: str) -> None:
+              def on_response(resp):
+                  try:
+                      if resp.status >= 400 and "vheer.com" in resp.url:
+                          log(f"[Scene {scene_id}] HTTP {resp.status} from {resp.url}")
+                  except Exception:
+                      pass
+
+              page.on("response", on_response)
+
+
           def is_non_workspace_element(locator) -> bool:
               try:
                   return bool(
@@ -312,6 +415,7 @@ jobs:
 
           def dismiss_overlays(page) -> None:
               selectors = [
+                  'button:has-text("Consent")',
                   'button:has-text("Accept All")',
                   'button:has-text("Accept")',
                   'button:has-text("I agree")',
@@ -322,7 +426,7 @@ jobs:
               for sel in selectors:
                   try:
                       loc = page.locator(sel).first
-                      if loc.is_visible(timeout=300):
+                      if loc.is_visible(timeout=250):
                           if not is_non_workspace_element(loc):
                               loc.click(timeout=1000)
                               page.wait_for_timeout(200)
@@ -575,28 +679,18 @@ jobs:
               return False
 
 
-          def log_aspect_ratio_diagnostics(page) -> None:
+          def confirm_16_9_active(page) -> bool:
               try:
-                  info = page.evaluate(
-                      """() => {
-                          const els = Array.from(document.querySelectorAll('button, select, [role="combobox"], [role="button"], div, span'));
-                          const out = [];
-                          for (const el of els) {
-                              if (el.closest('footer, a[href]')) continue;
-                              const rect = el.getBoundingClientRect();
-                              if (rect.width === 0 || rect.height === 0) continue;
-                              const txt = (el.innerText || '').trim().replace(/\\s+/g, ' ');
-                              if (!txt || txt.length > 60) continue;
-                              if (/aspect|ratio|1:1|16:9|9:16|4:3|auto|model|vheer/i.test(txt)) {
-                                  out.push(`${el.tagName.toLowerCase()}[role=${el.getAttribute('role') || ''}]: "${txt}"`);
-                              }
-                          }
-                          return Array.from(new Set(out)).slice(0, 35);
-                      }"""
+                  locs = page.locator("div, span, button").filter(
+                      has_text=re.compile(r"(?:16\s*:\s*9.*·|·\s*16\s*:\s*9|^\s*16\s*:\s*9\s*$)", re.I)
                   )
-                  log(f"Aspect Ratio DOM candidates: {info}")
-              except Exception as exc:
-                  log(f"Could not inspect DOM candidates: {exc}")
+                  for idx in range(locs.count()):
+                      el = locs.nth(idx)
+                      if el.is_visible(timeout=150) and not is_non_workspace_element(el):
+                          return True
+              except Exception:
+                  pass
+              return False
 
 
           def select_aspect_ratio_16_9(page, optional: bool = False) -> bool:
@@ -608,8 +702,9 @@ jobs:
                   return True
 
               if click_16_9_option(page):
-                  log("Selected '16:9' aspect ratio directly.")
-                  return True
+                  if confirm_16_9_active(page):
+                      log("Selected '16:9' aspect ratio directly.")
+                      return True
 
               candidate_locs = []
 
@@ -698,7 +793,6 @@ jobs:
                   log("16:9 aspect ratio control not available on video page; using page default.")
                   return False
 
-              log_aspect_ratio_diagnostics(page)
               raise RuntimeError("Could not locate or select '16:9' aspect ratio.")
 
 
@@ -749,9 +843,76 @@ jobs:
               return visible_count
 
 
-          def wait_and_download(page, before_count: int, timeout_ms: int, dest_raw: Path) -> Path:
+          def page_is_generating(page) -> bool:
+              try:
+                  loc = page.locator(
+                      'button:has-text("Generating"), '
+                      'div:has-text("Processing..."), '
+                      'p:has-text("Processing..."), '
+                      'span:has-text("Generating...")'
+                  )
+                  for idx in range(loc.count()):
+                      el = loc.nth(idx)
+                      if el.is_visible(timeout=100) and not is_non_workspace_element(el):
+                          return True
+              except Exception:
+                  pass
+              return False
+
+
+          def log_visible_alerts(page, scene_id: str) -> None:
+              try:
+                  alerts = page.locator('[role="alert"], [data-sonner-toast], [class*="toast" i]')
+                  for idx in range(alerts.count()):
+                      al = alerts.nth(idx)
+                      if al.is_visible(timeout=100):
+                          txt = " ".join((al.inner_text() or "").split())
+                          if txt:
+                              log(f"[Scene {scene_id}] UI alert/toast: {txt[:200]}")
+              except Exception:
+                  pass
+
+
+          def click_generate_and_confirm_started(page, scene_id: str, step_label: str, before_downloads: int) -> None:
+              for click_try in (1, 2):
+                  dismiss_overlays(page)
+                  close_open_popovers(page)
+                  gen_btn = find_workspace_generate_button(page)
+                  wait_deadline = time.monotonic() + 25.0
+                  while time.monotonic() < wait_deadline:
+                      try:
+                          if gen_btn.is_enabled(timeout=300):
+                              break
+                      except Exception:
+                          pass
+                      page.wait_for_timeout(500)
+
+                  gen_btn.scroll_into_view_if_needed(timeout=3000)
+                  gen_btn.click(timeout=10000)
+                  log(f"[Scene {scene_id}] Clicked Generate for {step_label} (click {click_try}/2); confirming start...")
+
+                  confirm_deadline = time.monotonic() + 12.0
+                  while time.monotonic() < confirm_deadline:
+                      if page_is_generating(page) or count_visible_workspace_downloads(page) > before_downloads:
+                          log(f"[Scene {scene_id}] Generation confirmed active for {step_label}.")
+                          return
+                      page.wait_for_timeout(500)
+
+                  log_visible_alerts(page, scene_id)
+                  if click_try == 1:
+                      log(f"[Scene {scene_id}] Generate did not enter active state yet; retrying click...")
+                      page.wait_for_timeout(2000)
+
+              raise RuntimeError(
+                  f"Generate click did not start {step_label} generation (still showing Generate | 0)."
+              )
+
+
+          def wait_and_download(page, scene_id: str, before_count: int, timeout_ms: int, dest_raw: Path) -> Path:
               deadline = time.monotonic() + (timeout_ms / 1000.0)
               target_btn = None
+              saw_generating = page_is_generating(page)
+              idle_since: float | None = None
 
               while time.monotonic() < deadline:
                   locs = page.locator(DOWNLOAD_SELECTOR)
@@ -781,9 +942,22 @@ jobs:
                       except Exception:
                           pass
 
+                  if page_is_generating(page):
+                      saw_generating = True
+                      idle_since = None
+                  elif saw_generating:
+                      if idle_since is None:
+                          idle_since = time.monotonic()
+                      elif time.monotonic() - idle_since > 10.0:
+                          log_visible_alerts(page, scene_id)
+                          raise RuntimeError(
+                              "Vheer stopped generating without producing a Download button."
+                          )
+
                   page.wait_for_timeout(1000)
 
               if target_btn is None:
+                  log_visible_alerts(page, scene_id)
                   raise PlaywrightTimeoutError(
                       f"Timed out after {timeout_ms}ms waiting for Download button to appear."
                   )
@@ -913,6 +1087,7 @@ jobs:
                       log(f"[Scene {scene_id}] Step A (Image Gen) attempt {attempt}/{MAX_RETRIES + 1}")
                       context = create_context(browser)
                       page = context.new_page()
+                      attach_error_listeners(page, scene_id)
 
                       navigate_to_workspace(
                           page,
@@ -922,6 +1097,9 @@ jobs:
                       )
                       select_vheer_quality(page)
                       select_aspect_ratio_16_9(page, optional=False)
+                      if not confirm_16_9_active(page):
+                          page.wait_for_timeout(400)
+                          select_aspect_ratio_16_9(page, optional=False)
 
                       textarea = page.locator("textarea").first
                       textarea.wait_for(state="visible", timeout=20000)
@@ -930,13 +1108,11 @@ jobs:
                       textarea.fill(image_prompt)
 
                       before_downloads = count_visible_workspace_downloads(page)
-                      gen_btn = find_workspace_generate_button(page)
-                      gen_btn.scroll_into_view_if_needed(timeout=3000)
-                      gen_btn.click(timeout=10000)
-                      log(f"[Scene {scene_id}] Clicked Generate for image; waiting up to 150s...")
+                      click_generate_and_confirm_started(page, scene_id, "image", before_downloads)
 
                       raw_dl = wait_and_download(
                           page,
+                          scene_id,
                           before_downloads,
                           IMAGE_DOWNLOAD_TIMEOUT_MS,
                           TMP_DIR / f"raw_img_{scene_id}.bin",
@@ -951,8 +1127,8 @@ jobs:
                       if page is not None:
                           capture_debug_screenshot(page, scene_id)
                       if attempt <= MAX_RETRIES:
-                          log(f"[Scene {scene_id}] Retrying Step A in 5s...")
-                          time.sleep(5)
+                          log(f"[Scene {scene_id}] Retrying Step A in 10s...")
+                          time.sleep(10)
                   finally:
                       if context is not None:
                           try:
@@ -978,6 +1154,7 @@ jobs:
                       log(f"[Scene {scene_id}] Step B (Image-to-Video) attempt {attempt}/{MAX_RETRIES + 1}")
                       context = create_context(browser)
                       page = context.new_page()
+                      attach_error_listeners(page, scene_id)
 
                       navigate_to_workspace(
                           page,
@@ -990,7 +1167,15 @@ jobs:
                       file_input.wait_for(state="attached", timeout=30000)
                       file_input.set_input_files(str(img_path.resolve()))
                       log(f"[Scene {scene_id}] Uploaded {img_path} via input[type=\"file\"]")
-                      page.wait_for_timeout(3000)
+
+                      try:
+                          page.locator('button:has-text("Replace")').first.wait_for(
+                              state="visible", timeout=20000
+                          )
+                      except Exception:
+                          pass
+                      page.wait_for_timeout(2000)
+                      dismiss_overlays(page)
 
                       select_aspect_ratio_16_9(page, optional=True)
 
@@ -1001,22 +1186,11 @@ jobs:
                       textarea.fill(motion_prompt)
 
                       before_downloads = count_visible_workspace_downloads(page)
-                      gen_btn = find_workspace_generate_button(page)
-                      wait_deadline = time.monotonic() + 30.0
-                      while time.monotonic() < wait_deadline:
-                          try:
-                              if gen_btn.is_enabled(timeout=300):
-                                  break
-                          except Exception:
-                              pass
-                          page.wait_for_timeout(500)
-
-                      gen_btn.scroll_into_view_if_needed(timeout=3000)
-                      gen_btn.click(timeout=10000)
-                      log(f"[Scene {scene_id}] Clicked Generate for video; waiting up to 240s...")
+                      click_generate_and_confirm_started(page, scene_id, "video", before_downloads)
 
                       raw_dl = wait_and_download(
                           page,
+                          scene_id,
                           before_downloads,
                           VIDEO_DOWNLOAD_TIMEOUT_MS,
                           TMP_DIR / f"raw_vid_{scene_id}.bin",
@@ -1031,8 +1205,8 @@ jobs:
                       if page is not None:
                           capture_debug_screenshot(page, scene_id)
                       if attempt <= MAX_RETRIES:
-                          log(f"[Scene {scene_id}] Retrying Step B in 5s...")
-                          time.sleep(5)
+                          log(f"[Scene {scene_id}] Retrying Step B in 10s...")
+                          time.sleep(10)
                   finally:
                       if context is not None:
                           try:
